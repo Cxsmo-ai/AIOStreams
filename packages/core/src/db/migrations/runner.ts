@@ -67,6 +67,7 @@ function assertNotForeign(applied: Map<number, string>): void {
  * record the same stable migration name under its original numeric ID.
  * Custom migrations retain strict ID+name identity because some historical
  * local IDs reused a name at a different ID.
+ * This identity aliasing also covers renumbered upstream IDs 900043-900044.
  */
 function isMigrationApplied(
   migration: Migration,
@@ -74,8 +75,8 @@ function isMigrationApplied(
 ): boolean {
   if (applied.get(migration.id) === migration.name) return true;
   return (
-    migration.id >= 900012 &&
-    migration.id <= 900040 &&
+    ((migration.id >= 900012 && migration.id <= 900040) ||
+      (migration.id >= 900043 && migration.id <= 900044)) &&
     [...applied.values()].includes(migration.name)
   );
 }

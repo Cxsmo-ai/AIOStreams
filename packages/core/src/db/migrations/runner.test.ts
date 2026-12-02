@@ -64,6 +64,18 @@ test('recognizes production tracker and Jellyfin migration identities', async ()
       ]);
     }
 
+    // These upstream migrations were already applied by the existing
+    // deployment under its original fork-local IDs. Their DDL is not
+    // idempotent on SQLite, so stable migration names must prevent replay.
+    for (const [id, previousId] of [
+      [900043, 901002],
+      [900044, 901003],
+    ]) {
+      const migration = MIGRATIONS.find((candidate) => candidate.id === id);
+      assert.ok(migration);
+      await applyMigration(db, migration, previousId);
+    }
+
     await runMigrations(db);
     const { pending } = await getMigrationStatus(db);
     assert.deepEqual(pending, []);
