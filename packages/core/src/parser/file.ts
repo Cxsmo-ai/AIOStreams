@@ -157,7 +157,13 @@ class FileParser {
       episodeTitle,
       subbed: parsed.subbed ?? false,
       dubbed: parsed.dubbed ?? false,
-      editions: parsed.editions,
+      editions: (
+        /\.iso(?:[?#]|$)/i.test(filename) ||
+        /\b(?:bdmv|video_ts|bd-?iso|dvd-?iso|bdiso|dvdiso|dvd9|dvd5|full\s*disc|interactive\s*menu|index\.bdmv|movieobject\.bdmv|video_ts\.ifo)\b/i.test(filename) ||
+        /complete[\s._-]*(?:uhd[\s._-]*)?(?:blu-?ray|dvd)/i.test(filename)
+      )
+        ? [...new Set([...(parsed.editions ?? []), 'Interactive Menu'])]
+        : parsed.editions,
       regraded: parsed.regraded ?? false,
       repack: parsed.repack ?? false,
       proper: parsed.proper ?? false,

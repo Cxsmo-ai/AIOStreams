@@ -4,7 +4,9 @@ import type { Addon, ParsedStream } from '../db/schemas.js';
 import {
   deepbridPresentationOverrides,
   formatGlobalDeepbridName,
+  getPlayableDeepbridFinderIdentities,
   getDeepbridFinderIdentities,
+  hasExternalDeepbridSelection,
   hasTorrentClawAutoWrapAddon,
   isAlreadyResolvedByDeepbridFinder,
   originalsForResolvedNzb,
@@ -97,6 +99,69 @@ test('suppresses an external Deepbrid copy when Finder exposed the same NZB', ()
     isAlreadyResolvedByDeepbridFinder(
       external,
       getDeepbridFinderIdentities(finder)
+    ),
+    true
+  );
+});
+
+test('global resolution requires the enabled Deepbrid external-indexer mode', () => {
+  const configured = (
+    mode: string,
+    resolveExternalIndexers: boolean,
+    enabled = true
+  ) =>
+    ({
+      ...addon('deepbrid-usenet'),
+      enabled,
+      preset: {
+        id: 'deepbrid-usenet',
+        type: 'deepbrid-usenet',
+        options: { mode, resolveExternalIndexers },
+      },
+    }) as Addon;
+
+  assert.equal(
+    hasExternalDeepbridSelection([configured('indexer', true)]),
+    true
+  );
+  assert.equal(hasExternalDeepbridSelection([configured('both', true)]), true);
+  assert.equal(hasExternalDeepbridSelection([configured('direct', true)]), false);
+  assert.equal(
+    hasExternalDeepbridSelection([configured('indexer', false)]),
+    false
+  );
+  assert.equal(
+    hasExternalDeepbridSelection([configured('indexer', true, false)]),
+    false
+  );
+  assert.equal(hasExternalDeepbridSelection([addon('unrelated')]), false);
+});
+
+test('only playable Deepbrid Finder results suppress matching external NZBs', () => {
+  const identity = 'same-hash';
+  const finder = stream('finder', 'deepbrid-usenet', {
+    url: 'https://playback.example/finder',
+    service: { id: 'deepbrid', cached: true },
+    otherBehaviorHints: { deepbridNzbHash: identity },
+  });
+  const unresolvedFinder = stream('unresolved', 'deepbrid-usenet', {
+    otherBehaviorHints: { deepbridNzbHash: identity },
+  });
+  const external = stream('external', 'newshosting-indexer', {
+    otherBehaviorHints: { deepbridNzbHash: identity },
+  });
+
+  assert.equal(
+    isAlreadyResolvedByDeepbridFinder(
+      external,
+      getPlayableDeepbridFinderIdentities([unresolvedFinder])
+    ),
+    false
+  );
+  assert.equal(
+    isAlreadyResolvedByDeepbridFinder(
+      external,
+      getPlayableDeepbridFinderIdentities([finder])
     ),
     true
   );

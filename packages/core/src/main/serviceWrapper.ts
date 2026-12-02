@@ -146,12 +146,42 @@ export function originalsForResolvedNzb(
   );
 }
 
+/** Whether an enabled Deepbrid Usenet instance explicitly enables external NZBs. */
+export function hasExternalDeepbridSelection(addons: Addon[]): boolean {
+  return addons.some((addon) => {
+    if (!addon.enabled || addon.identifier !== 'deepbrid-usenet') return false;
+    const options = addon.preset.options;
+    return (
+      (options.mode === 'indexer' || options.mode === 'both') &&
+      options.resolveExternalIndexers === true
+    );
+  });
+}
+
+/** Only a real, playable Deepbrid Finder result may suppress its same NZB. */
+export function getPlayableDeepbridFinderIdentities(
+  streams: ParsedStream[]
+): Set<string> {
+  const identities = new Set<string>();
+  for (const stream of streams) {
+    if (
+      stream.addon.identifier !== 'deepbrid-usenet' ||
+      stream.service?.id !== constants.DEEPBRID_SERVICE ||
+      !stream.url?.trim()
+    ) {
+      continue;
+    }
+    for (const identity of getDeepbridFinderIdentities(stream))
+      identities.add(identity);
+  }
+  return identities;
+}
+
 /**
- * Resolve every external NZB through Deepbrid once, centrally, after all
- * indexer addons have been scraped. This is deliberately independent of the
- * per-addon service lists: a single global Deepbrid service selection now
- * covers altHUB, Newshosting, Easynews, Prowlarr, TorrentClaw, Unarr, and
- * other NZB-producing addons.
+ * Resolve external indexer NZBs through Deepbrid once, centrally, after all
+ * indexer addons have been scraped. The Deepbrid Usenet instance must
+ * explicitly enable this mode; otherwise original AIO/provider paths remain
+ * untouched. A single enabled selection covers NZB-producing addons.
  */
 export async function resolveGlobalDeepbridNzbs(
   streams: ParsedStream[],
@@ -159,18 +189,15 @@ export async function resolveGlobalDeepbridNzbs(
   userData: UserData,
   addons: Addon[]
 ): Promise<ServiceWrapResult> {
+  if (!hasExternalDeepbridSelection(addons))
+    return { streams, errors: [], hasNewStreams: false };
+
   const deepbrid = buildDebridServices(userData, false).find(
     (service) => service.id === constants.DEEPBRID_SERVICE
   );
   if (!deepbrid) return { streams, errors: [], hasNewStreams: false };
 
-  const finderIdentities = new Set<string>();
-  for (const stream of streams) {
-    if (stream.addon.identifier !== 'deepbrid-usenet') continue;
-    for (const identity of getDeepbridFinderIdentities(stream)) {
-      finderIdentities.add(identity);
-    }
-  }
+  const finderIdentities = getPlayableDeepbridFinderIdentities(streams);
 
   const candidates = streams.filter(
     (stream) =>

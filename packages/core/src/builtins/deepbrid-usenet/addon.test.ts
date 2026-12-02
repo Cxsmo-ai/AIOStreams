@@ -284,20 +284,27 @@ test('aborting Finder playback probes does not report unverified files as playab
   assert.equal(result.aborted, 2);
 });
 
-test('combined Finder mode excludes Deepbrid itself from its external service fan-out', () => {
+test('combined Finder mode preserves AIO Usenet and only adds Deepbrid when selected', () => {
   const selected = deepbridUsenetServiceIds(
     [
       { id: 'deepbrid', enabled: true },
       { id: 'torbox', enabled: true },
       { id: 'stremio_nntp', enabled: true },
+      { id: 'aiostreams', enabled: true },
       { id: 'altmount', enabled: false },
     ],
     false
   );
-  assert.deepEqual(selected, ['torbox', 'stremio_nntp']);
+  assert.deepEqual(selected, ['torbox', 'stremio_nntp', 'aiostreams']);
   assert.deepEqual(
-    deepbridUsenetServiceIds([{ id: 'deepbrid', enabled: true }], true),
-    ['deepbrid']
+    deepbridUsenetServiceIds(
+      [
+        { id: 'deepbrid', enabled: true },
+        { id: 'aiostreams', enabled: true },
+      ],
+      true
+    ),
+    ['deepbrid', 'aiostreams']
   );
 });
 
