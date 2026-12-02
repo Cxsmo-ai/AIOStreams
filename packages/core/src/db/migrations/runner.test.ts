@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SqliteDriver } from '../driver/sqlite.js';
 import { MIGRATIONS } from './index.js';
-import { getMigrationStatus, runMigrations } from './runner.js';
+import {
+  assertSchemaUpToDate,
+  getMigrationStatus,
+  runMigrations,
+} from './runner.js';
 
 async function applyMigration(
   db: SqliteDriver,
@@ -79,6 +83,7 @@ test('recognizes production tracker and Jellyfin migration identities', async ()
     await runMigrations(db);
     const { pending } = await getMigrationStatus(db);
     assert.deepEqual(pending, []);
+    await assertSchemaUpToDate(db);
   } finally {
     await db.close();
   }

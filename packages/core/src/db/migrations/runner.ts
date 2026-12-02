@@ -203,10 +203,16 @@ export async function runMigrations(driver: DbDriver): Promise<void> {
  */
 export async function assertSchemaUpToDate(driver: DbDriver): Promise<void> {
   const expected = MIGRATIONS.reduce((m, x) => Math.max(m, x.id), 0);
-  const row = await driver.maybeOne<{ max: number | string | null }>(
-    `SELECT MAX(id) AS max FROM _migrations`
+  const applied = await getApplied(driver);
+  const current = Math.max(
+    0,
+    ...[...applied.entries()].map(([id, name]) => {
+      // Fork builds may have stored an upstream migration under its
+      // historical numeric ID. Compare its stable identity at the current
+      // fork-local ID rather than treating that alias as a future schema.
+      return MIGRATIONS.find((migration) => migration.name === name)?.id ?? id;
+    })
   );
-  const current = Number(row?.max ?? 0);
   if (current > expected) {
     throw new Error(
       `Database is at migration ${current} but this build only knows up to ${expected}. ` +
