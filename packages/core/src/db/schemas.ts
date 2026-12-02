@@ -319,11 +319,49 @@ const BitrateFilterOptions = z.object({
   resolution: z.partialRecord(Resolutions, SizeFilter).optional(),
 });
 
-const ServiceSchema = z.object({
-  id: ServiceIds,
-  enabled: z.boolean().optional(),
-  credentials: z.record(z.string().min(1), z.string()),
-});
+const ServiceSchema = z.preprocess(
+  (value) => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      return value;
+    }
+
+    const service = value as Record<string, unknown>;
+    const definition = Object.values(constants.SERVICE_DETAILS).find(
+      (item) => item.id === service.id
+    );
+    const credentials = service.credentials;
+    if (
+      !definition ||
+      typeof credentials !== 'object' ||
+      credentials === null ||
+      Array.isArray(credentials)
+    ) {
+      return value;
+    }
+
+    const booleanCredentialIds = new Set(
+      definition.credentials
+        .filter((credential) => credential.type === 'boolean')
+        .map((credential) => credential.id)
+    );
+    return {
+      ...service,
+      credentials: Object.fromEntries(
+        Object.entries(credentials).map(([id, credentialValue]) => [
+          id,
+          booleanCredentialIds.has(id) && typeof credentialValue === 'boolean'
+            ? String(credentialValue)
+            : credentialValue,
+        ])
+      ),
+    };
+  },
+  z.object({
+    id: ServiceIds,
+    enabled: z.boolean().optional(),
+    credentials: z.record(z.string().min(1), z.string()),
+  })
+);
 
 export type Service = z.infer<typeof ServiceSchema>;
 
