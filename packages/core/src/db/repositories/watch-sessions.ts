@@ -17,9 +17,9 @@ export interface PlayingTracks {
  */
 export interface WatchSessionRow extends Required<PlayingTracks> {
   uuid: string;
-  persona: string;
+  profile: string;
   /** Who was signed in; a shared-history persona shares the account's scope. */
-  userPersona: string | null;
+  userProfile: string | null;
   sessionKey: string;
   itemKey: string;
   kind: WatchKind;
@@ -39,10 +39,12 @@ export interface WatchSessionRow extends Required<PlayingTracks> {
   startedAt: number;
   lastCheckinAt: number;
   endedAt: number | null;
+  /** A channel, which keeps no history. */
+  live: boolean;
 }
 
 export interface WatchSessionUpsert extends PlayingTracks {
-  userPersona?: string | null;
+  userProfile?: string | null;
   itemKey: string;
   kind: WatchKind;
   mediaType: string;
@@ -58,6 +60,7 @@ export interface WatchSessionUpsert extends PlayingTracks {
   positionMs?: number;
   durationMs?: number;
   paused?: boolean;
+  live?: boolean;
 }
 
 interface DbRow {
@@ -86,6 +89,7 @@ interface DbRow {
   started_at: number | string;
   last_checkin_at: number | string;
   ended_at: number | string | null;
+  live: number | string;
   [k: string]: unknown;
 }
 
@@ -96,8 +100,8 @@ function optionalNumber(v: number | string | null): number | null {
 function toRow(r: DbRow): WatchSessionRow {
   return {
     uuid: r.uuid,
-    persona: r.persona,
-    userPersona: r.user_persona ?? null,
+    profile: r.persona,
+    userProfile: r.user_persona ?? null,
     sessionKey: r.session_key,
     itemKey: r.item_key,
     kind: r.kind as WatchKind,
@@ -120,6 +124,7 @@ function toRow(r: DbRow): WatchSessionRow {
     startedAt: Number(r.started_at),
     lastCheckinAt: Number(r.last_checkin_at),
     endedAt: optionalNumber(r.ended_at),
+    live: Boolean(Number(r.live)),
   };
 }
 
@@ -130,7 +135,7 @@ export class WatchSessionRepository {
   ): Promise<WatchSessionRow | null> {
     const row = await getDb().maybeOne<DbRow>(
       sql`SELECT * FROM watch_sessions
-           WHERE uuid = ${scope.uuid} AND persona = ${scope.persona}
+           WHERE uuid = ${scope.uuid} AND persona = ${scope.profile}
              AND session_key = ${sessionKey}`
     );
     return row ? toRow(row) : null;
@@ -144,7 +149,7 @@ export class WatchSessionRepository {
     const keys = join(sessionKeys.map((key) => sql`${key}`));
     const rows = await getDb().query<DbRow>(
       sql`SELECT * FROM watch_sessions
-           WHERE uuid = ${scope.uuid} AND persona = ${scope.persona}
+           WHERE uuid = ${scope.uuid} AND persona = ${scope.profile}
              AND session_key IN (${keys})`
     );
     return rows.map(toRow);
@@ -163,9 +168,9 @@ export class WatchSessionRepository {
              media_type, base_id, season, episode, video_id, play_session_id,
              device_id, client, device_name, app_version, media_source_id,
              audio_stream_index, subtitle_stream_index, position_ms,
-             duration_ms, paused, started_at, last_checkin_at, ended_at)
-          VALUES (${scope.uuid}, ${scope.persona}, ${sessionKey},
-                  ${input.userPersona ?? null},
+             duration_ms, paused, started_at, last_checkin_at, ended_at, live)
+          VALUES (${scope.uuid}, ${scope.profile}, ${sessionKey},
+                  ${input.userProfile ?? null},
                   ${input.itemKey}, ${input.kind}, ${input.mediaType},
                   ${input.baseId}, ${input.season ?? null},
                   ${input.episode ?? null}, ${input.videoId ?? null},
@@ -173,9 +178,10 @@ export class WatchSessionRepository {
                   ${input.client ?? null}, ${input.deviceName ?? null},
                   ${input.appVersion ?? null}, ${input.mediaSourceId ?? null},
                   ${input.audioStreamIndex ?? null},
-                  ${input.subtitleStreamIndex ?? null}, ${input.positionMs ?? 0},
-                  ${input.durationMs ?? 0}, ${input.paused ? 1 : 0},
-                  ${now}, ${now}, NULL)
+                  ${input.subtitleStreamIndex ?? null},
+                  ${Math.round(input.positionMs ?? 0)},
+                  ${Math.round(input.durationMs ?? 0)}, ${input.paused ? 1 : 0},
+                  ${now}, ${now}, NULL, ${input.live ? 1 : 0})
           ON CONFLICT(uuid, persona, session_key) DO UPDATE SET
             user_persona = excluded.user_persona,
             item_key = excluded.item_key,
@@ -201,7 +207,8 @@ export class WatchSessionRepository {
                                    AND watch_sessions.ended_at IS NULL
                               THEN watch_sessions.started_at ELSE excluded.started_at END,
             last_checkin_at = excluded.last_checkin_at,
-            ended_at = NULL
+            ended_at = NULL,
+            live = excluded.live
           RETURNING *`
     );
     return row ? toRow(row) : null;
@@ -218,9 +225,11 @@ export class WatchSessionRepository {
       paused?: boolean;
     } & PlayingTracks
   ): Promise<void> {
-    const pos = patch.positionMs ?? null;
+    const pos = patch.positionMs == null ? null : Math.round(patch.positionMs);
     const dur =
-      patch.durationMs && patch.durationMs > 0 ? patch.durationMs : null;
+      patch.durationMs && patch.durationMs > 0
+        ? Math.round(patch.durationMs)
+        : null;
     const paused = patch.paused == null ? null : patch.paused ? 1 : 0;
     await getDb().exec(
       sql`UPDATE watch_sessions SET
@@ -231,7 +240,7 @@ export class WatchSessionRepository {
             media_source_id = COALESCE(${patch.mediaSourceId ?? null}, media_source_id),
             audio_stream_index = COALESCE(${patch.audioStreamIndex ?? null}, audio_stream_index),
             subtitle_stream_index = COALESCE(${patch.subtitleStreamIndex ?? null}, subtitle_stream_index)
-          WHERE uuid = ${scope.uuid} AND persona = ${scope.persona}
+          WHERE uuid = ${scope.uuid} AND persona = ${scope.profile}
             AND session_key = ${sessionKey} AND ended_at IS NULL`
     );
   }
@@ -243,7 +252,7 @@ export class WatchSessionRepository {
   ): Promise<WatchSessionRow | null> {
     const row = await getDb().maybeOne<DbRow>(
       sql`UPDATE watch_sessions SET ended_at = ${at}, last_checkin_at = ${at}
-           WHERE uuid = ${scope.uuid} AND persona = ${scope.persona}
+           WHERE uuid = ${scope.uuid} AND persona = ${scope.profile}
              AND session_key = ${sessionKey}
           RETURNING *`
     );
@@ -257,7 +266,7 @@ export class WatchSessionRepository {
   ): Promise<WatchSessionRow[]> {
     const rows = await getDb().query<DbRow>(
       sql`SELECT * FROM watch_sessions
-           WHERE uuid = ${scope.uuid} AND persona = ${scope.persona}
+           WHERE uuid = ${scope.uuid} AND persona = ${scope.profile}
            ORDER BY last_checkin_at DESC
            LIMIT ${limit}`
     );

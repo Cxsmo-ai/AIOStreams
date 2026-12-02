@@ -26,6 +26,7 @@ data class LoadRequest(
     val url: String,
     val headers: Map<String, String>,
     val startMs: Double,
+    val live: Boolean,
     /** Plays after the current file rather than in its place. */
     val append: Boolean,
     val audioLanguages: List<String>,
@@ -98,6 +99,7 @@ data class PlayerSettings(
     val audioDelayMs: Double = 0.0,
     /** Megabytes of the stream to hold, 0 to size it from the device's memory. */
     val cacheMb: Int = 0,
+    val gpuSubtitles: Boolean = true,
 )
 
 data class TimeRange(val startMs: Double, val endMs: Double)
@@ -183,6 +185,7 @@ object PlayerProtocol {
             url = url,
             headers = headers(message["headers"]),
             startMs = message.number("startMs") ?: 0.0,
+            live = message.flag("live") == true,
             append = message.flag("append") == true,
             audioLanguages = languages(message["audioLanguages"]),
             subtitleLanguages = languages(message["subtitleLanguages"]),
@@ -246,6 +249,7 @@ object PlayerProtocol {
         passthroughAuto = message.flag("passthroughAuto") == true,
         audioDelayMs = message.number("audioDelayMs") ?: 0.0,
         cacheMb = message.number("cacheMb")?.toInt() ?: 0,
+        gpuSubtitles = message.flag("gpuSubtitles") != false,
     )
 
     fun state(state: PlayerState) = buildJsonObject {

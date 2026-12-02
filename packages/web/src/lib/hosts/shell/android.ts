@@ -1,16 +1,21 @@
 import { t } from '@lingui/core/macro';
 import { toast } from 'sonner';
 import type { Host } from '..';
-import { runAction } from '../../input';
-import { onSettingsChange, settings, type PlayerEngine } from '../../settings';
+import { onSettingsChange, settings, type PlayerEngine } from '@/lib/settings';
+import { backGesture, backPressed } from './back-slide';
 import { appBridge, ask } from './bridge';
 import { shellDownloads } from './downloads';
-import { appEngine, setEngine } from './player';
+import { appEngine, setEngine, shellFeatures } from './player';
 import { resolveYouTube } from './youtube';
 
 let fullscreen = false;
 let leaveAsked = 0;
 const LEAVE_MS = 2000;
+
+const androidDownloads = {
+  ...shellDownloads,
+  folder: { choose: () => appBridge()?.send({ type: 'download-folder' }) },
+};
 
 /**
  * Follows the app's full screen, which hides the system bars and turns to
@@ -28,7 +33,9 @@ export function setupAndroid(): () => void {
   const unsubscribeSettings = onSettingsChange(sendEngine);
   const unsubscribe = bridge?.subscribe((m) => {
     if (m.type === 'fullscreen') fullscreen = m.value;
-    else if (m.type === 'back') runAction('back');
+    else if (m.type === 'back') backPressed();
+    // Android 14 on reports a remote's Back key as a swipe starting.
+    else if (m.type === 'back-gesture' && !bridge.tv) backGesture(m);
     else if (m.type === 'player-engine') setEngine(m.name);
   });
   // The keyboard opening over a field that already had focus doesn't bring it into view.
@@ -57,6 +64,20 @@ const mpvConfig = (message: { type: string; text?: string }) =>
   );
 
 export const readMpvConfig = () => mpvConfig({ type: 'mpv-config' });
+
+/** The app's own mpv shaders, as it answers each change to them. */
+const mpvShaders = (message: { type: string; name?: string; text?: string }) =>
+  ask(message, 'mpv-shaders', { timeoutMs: 5000, errors: true }).then(
+    (m) => m.names
+  );
+
+export const readMpvShaders = () => mpvShaders({ type: 'mpv-shaders' });
+
+export const addMpvShader = (name: string, text: string) =>
+  mpvShaders({ type: 'mpv-shader-add', name, text });
+
+export const removeMpvShader = (name: string) =>
+  mpvShaders({ type: 'mpv-shader-remove', name });
 
 const voiceErrors = () => ({
   'no-speech': t`Nothing was heard`,
@@ -99,10 +120,12 @@ export const androidHost: Host = {
   },
   device: () => ({ id: appBridge()?.deviceId, name: appBridge()?.device }),
   player: appEngine,
-  playerFeatures: ['audio', 'chapters', 'stats', 'headers'],
+  get playerFeatures() {
+    return shellFeatures();
+  },
   // A TV has little storage and is always online.
   get downloads() {
-    return appBridge()?.tv ? undefined : shellDownloads;
+    return appBridge()?.tv ? undefined : androidDownloads;
   },
   // A phone's keyboard has a microphone of its own.
   get listen() {

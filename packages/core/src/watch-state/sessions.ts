@@ -35,7 +35,7 @@ export function sessionKeyFor(client: {
 export interface SessionContext {
   scope: WatchScope;
   sessionKey: string;
-  /** The signed-in persona, empty for the primary user. */
+  /** The signed-in profile, empty for the owner. */
   user?: string;
   client?: {
     name?: string;
@@ -53,6 +53,7 @@ export async function openWatchSession(
     positionMs?: number;
     durationMs?: number;
     paused?: boolean;
+    live?: boolean;
   } & PlayingTracks = {}
 ): Promise<WatchSessionRow | null> {
   const identity = await watchIdentityFor(ref);
@@ -60,7 +61,7 @@ export async function openWatchSession(
     mediaSourceId: opts.mediaSourceId,
     audioStreamIndex: opts.audioStreamIndex,
     subtitleStreamIndex: opts.subtitleStreamIndex,
-    userPersona: ctx.user ?? null,
+    userProfile: ctx.user ?? null,
     itemKey: identity.itemKey,
     kind: identity.kind,
     mediaType: identity.mediaType,
@@ -76,6 +77,7 @@ export async function openWatchSession(
     positionMs: opts.positionMs ?? 0,
     durationMs: opts.durationMs ?? 0,
     paused: opts.paused ?? false,
+    live: opts.live ?? false,
   });
 }
 
@@ -154,6 +156,12 @@ export async function sweepIdleWatchSessions(): Promise<{
     const at = Date.now();
     const scope = scopeOf(session);
     try {
+      if (session.live) {
+        // A channel's stop keeps no history, so neither does its going quiet.
+        await WatchSessionRepository.close(scope, session.sessionKey, at);
+        closed++;
+        continue;
+      }
       const ref: ContentRef = {
         kind: session.kind,
         type: session.mediaType,
@@ -196,7 +204,7 @@ export async function sweepIdleWatchSessions(): Promise<{
       logger.warn(
         {
           uuid: session.uuid,
-          persona: session.persona,
+          profile: session.profile,
           itemKey: session.itemKey,
           err: error instanceof Error ? error.message : String(error),
         },

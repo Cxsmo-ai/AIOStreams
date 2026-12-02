@@ -6,6 +6,7 @@ import type {
   Variant,
   VariantSelectorLocation,
 } from '../db/schemas.js';
+import { profileById } from '../utils/profiles.js';
 import { compileRegex } from '../utils/regex.js';
 import { RegexAccess } from '../utils/regex-access.js';
 import {
@@ -27,11 +28,9 @@ import {
   compileCelScript,
   createCelBudget,
   CelError,
-  DEFAULT_CEL_LIMITS,
   parseCelScript,
   VARIANT_ID_PATTERN,
   type CelDiagnostic,
-  type CelLimits,
   type CelProgram,
 } from './language.js';
 
@@ -49,16 +48,8 @@ export const VARIANT_PATH_PARAM = 'variantSelector';
 /** Suffix for a `:uuid/:encryptedPassword` mount path. */
 export const VARIANT_PATH_ROUTE = `/${VARIANT_PATH_SEGMENT}/:${VARIANT_PATH_PARAM}`;
 
-export function getVariantLimits(): CelLimits {
-  const limits = appConfig.userLimits.variants;
-  return {
-    maxScriptLength: limits.maxScriptLength,
-    maxTotalInstructions: limits.maxTotalInstructions,
-    maxValueDepth: limits.maxValueDepth,
-    maxPathSegments: limits.maxPathSegments,
-    maxPathMatches: limits.maxPathMatches,
-  };
-}
+const variantBudget = () =>
+  createCelBudget(appConfig.userLimits.variants.maxWork);
 
 /** Keyed by source text rather than a hash, so collisions cannot arise. */
 const AST_CACHE = new Map<string, CelProgram>();
@@ -74,7 +65,7 @@ function compileCached(script: string): CelProgram {
     AST_CACHE.set(script, hit);
     return hit;
   }
-  const program = compileCelScript(script, getVariantLimits());
+  const program = compileCelScript(script);
   AST_CACHE.set(script, program);
   astCacheChars += script.length;
 
@@ -104,6 +95,9 @@ function variantsEnabled(userData: UserData): boolean {
   return true;
 }
 
+/** `@<profile id>`, or a bare `@` for the owner. */
+const PROFILE_SELECTOR = /^@([a-z0-9][a-z0-9_-]{0,31})?$/;
+
 /** Comma separated, applied left to right. */
 export function parseVariantSelector(raw: unknown): string[] {
   const value = Array.isArray(raw) ? raw[0] : raw;
@@ -118,11 +112,22 @@ export function parseVariantSelector(raw: unknown): string[] {
   const unique = ids.filter((id) => !seen.has(id) && seen.add(id));
 
   for (const id of unique) {
-    if (!VARIANT_ID_PATTERN.test(id)) {
+    if (!VARIANT_ID_PATTERN.test(id) && !PROFILE_SELECTOR.test(id)) {
       throw new VariantSelectionError(`Invalid variant id "${id}".`);
     }
   }
   return unique;
+}
+
+function withProfileVariants(userData: UserData, selected: string[]): string[] {
+  const ids = selected.flatMap((id) => {
+    const profile = PROFILE_SELECTOR.exec(id);
+    if (!profile) return [id];
+    const found = profileById(userData, profile[1] ?? '');
+    if (!found) throw new VariantSelectionError(`Unknown profile "${id}".`);
+    return found.variants ?? [];
+  });
+  return [...new Set(ids)];
 }
 
 export interface ApplyVariantsResult {
@@ -186,8 +191,7 @@ export function applyVariants(
   const result = structuredClone(userData);
   const notes: CelDiagnostic[] = [];
   const applied: string[] = [];
-  const limits = getVariantLimits();
-  const budget = createCelBudget(limits);
+  const budget = variantBudget();
 
   for (const variant of selected) {
     let program: CelProgram;
@@ -203,24 +207,13 @@ export function applyVariants(
       resolveVariant,
       activeVariants: [variant.id.toLowerCase()],
       budget,
-      limits,
     });
     notes.push(...applyResult.notes);
     applied.push(variant.id.toLowerCase());
   }
 
-  // Scripts cannot name this path, but `set jellyfin = ...` could still replace it.
-  if (userData.jellyfin?.personas) {
-    result.jellyfin = {
-      ...result.jellyfin,
-      personas: userData.jellyfin.personas,
-    };
-  } else if (result.jellyfin?.personas) {
-    result.jellyfin = { ...result.jellyfin, personas: undefined };
-  }
-  const pinned = withOwnAccountLock(result, userData);
-  pinned.activeVariants = applied;
-  return { userData: pinned, applied, notes };
+  result.activeVariants = applied;
+  return { userData: result, applied, notes };
 }
 
 /**
@@ -234,31 +227,23 @@ export function validateVariants(
   const variants = userData.variants;
   if (!variants || variants.length === 0) return;
 
-  const limits = appConfig.userLimits.variants;
+  const { max } = appConfig.userLimits.variants;
   if (!variantsEnabled(userData)) {
     throw new Error(
       'Config variants are not available on this instance. Remove them to save this configuration.'
     );
   }
-  if (variants.length > limits.max) {
+  if (variants.length > max) {
     throw new Error(
-      `Too many config variants (${variants.length}); the maximum is ${limits.max}.`
+      `Too many config variants (${variants.length}); the maximum is ${max}.`
     );
   }
 
-  const totalCharacters = variants.reduce((sum, v) => sum + v.script.length, 0);
-  if (totalCharacters > limits.maxTotalScriptCharacters) {
-    throw new Error(
-      `Config variant scripts total ${totalCharacters} characters; the maximum is ${limits.maxTotalScriptCharacters}.`
-    );
-  }
-
-  const celLimits = getVariantLimits();
   const programs = new Map<string, CelProgram>();
   const ids = new Set(variants.map((v) => v.id.toLowerCase()));
 
   for (const variant of variants) {
-    const { program, diagnostics } = parseCelScript(variant.script, celLimits);
+    const { program, diagnostics } = parseCelScript(variant.script);
     const error = diagnostics.find((d) => d.severity === 'error');
     if (error) {
       throw new Error(
@@ -282,7 +267,7 @@ export function validateVariants(
     const program = programs.get(variant.id.toLowerCase())!;
     const { userData: patched } = applyCelProgram(userData, program, {
       resolveVariant: (id) => programs.get(id.toLowerCase()),
-      limits: celLimits,
+      budget: variantBudget(),
     });
     patched.variants = undefined;
     patched.activeVariants = undefined;
@@ -343,7 +328,9 @@ export function withVariantSelector(
   location: VariantSelectorLocation = 'query'
 ): string {
   if (!activeVariants?.length) return `${base}${resource}`;
-  const ids = activeVariants.map(encodeURIComponent).join(',');
+  const ids = activeVariants
+    .map((id) => encodeURIComponent(id).replace(/^%40/, '@'))
+    .join(',');
   if (location === 'path') {
     return `${base}/${VARIANT_PATH_SEGMENT}/${ids}${resource}`;
   }
@@ -487,16 +474,23 @@ export async function activateVariants(
   }
 
   const { matched } = await evaluateVariantConditions(userData, context);
-  const auto = matched.filter((id) => !selected.includes(id));
+  const chosen = withProfileVariants(userData, selected);
+  const auto = matched.filter((id) => !chosen.includes(id));
 
-  const result = applyVariants(userData, [...auto, ...selected]);
-  if (!result.applied.length) return { ...result, auto: [] };
+  const result = applyVariants(userData, [...auto, ...chosen]);
+  // The token, not its variants, so the addon id survives changes to them.
+  const profiles = selected.filter((id) => PROFILE_SELECTOR.test(id));
+  if (!result.applied.length) {
+    if (!profiles.length) return { ...result, auto: [] };
+    result.userData = { ...userData };
+  }
 
   // applyVariants credits everything to activeVariants; split them back apart,
   // since only an explicit selection belongs in the addon id and self URLs.
-  result.userData.activeVariants = result.applied.filter((id) =>
-    selected.includes(id)
-  );
+  result.userData.activeVariants = [
+    ...profiles,
+    ...result.applied.filter((id) => selected.includes(id)),
+  ];
   result.userData.autoVariants = result.applied.filter((id) =>
     auto.includes(id)
   );
@@ -678,18 +672,3 @@ export function knownHealthCheckIds(userData: UserData): string[] {
 }
 
 export type { HealthResult, VariantRequestContext };
-
-export { DEFAULT_CEL_LIMITS };
-
-/** The account's PIN is always the config's own, whatever else was merged or applied. */
-export function withOwnAccountLock(result: UserData, own: UserData): UserData {
-  const lock = own.jellyfin?.primary?.lock;
-  if (result.jellyfin?.primary?.lock === lock) return result;
-  return {
-    ...result,
-    jellyfin: {
-      ...result.jellyfin,
-      primary: { ...result.jellyfin?.primary, lock },
-    },
-  };
-}

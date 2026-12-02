@@ -1,4 +1,4 @@
-import { Parser } from 'expr-eval-fork';
+﻿import { Parser } from 'expr-eval-fork';
 import {
   ParsedStream,
   ParsedStreams,
@@ -958,6 +958,11 @@ export abstract class StreamExpressionEngine {
       );
     };
 
+    this.parser.functions.mediaInfoSource = parsedValueFilter(
+      'mediaInfoSource',
+      (stream) => stream.parsedFile?.mediaInfoSource
+    );
+
     this.parser.functions.seeders = function (
       streams: ParsedStream[],
       minSeeders?: number,
@@ -1831,6 +1836,14 @@ export class StreamSelector extends StreamExpressionEngine {
     // true = all streams, false = no streams
     if (typeof selectedStreams === 'boolean') {
       selectedStreams = selectedStreams ? streams : [];
+    }
+
+    // Streams taken from the input were already validated when built.
+    if (Array.isArray(selectedStreams)) {
+      const inputs = new Set(streams);
+      if (selectedStreams.every((stream) => inputs.has(stream))) {
+        return selectedStreams;
+      }
     }
 
     // attempt to parse the result

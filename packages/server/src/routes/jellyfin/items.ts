@@ -6,14 +6,29 @@ import {
   buildGenre,
   buildMediaSource,
   buildPerson,
+  buildPlaylist,
+  airingAt,
+  buildChannelItem,
+  buildLiveTvView,
+  buildProgramItem,
+  channelNumberOf,
+  isChannel,
+  programmesFor,
+  programmesOf,
+  buildPlaylistsFolder,
+  JellyfinPlaylistRepository,
+  type JellyfinPlaylist,
+  type PlaylistOwner,
   findPerson,
   imageTagsFor,
   recallImages,
   withPersonDetails,
   buildSeason,
   buildView,
+  liveCatalogs,
   Cache,
   collectionMembers,
+  collectionParts,
   viewCollectionType,
   config as appConfig,
   contentDescriptor,
@@ -39,7 +54,6 @@ import {
   showEpisodesOf,
   withPlayedCounts,
   isMemoFresh,
-  JellyfinRepository,
   resolveByItem,
   resolveByMediaSource,
   stripInternal,
@@ -48,6 +62,7 @@ import {
   msToTicks,
   ratingUserData,
   seasonAnimeIds,
+  filmAnimeIds,
   userDataFromRow,
   watchRowEpisode,
   watchRowsAndAirTimesFor,
@@ -61,7 +76,9 @@ import {
   type JellyfinItem,
   type JellyfinMediaSource,
   type MetaPreview,
+  type ProgramDescriptor,
   type ParsedMeta,
+  type MediaSourceRecord,
   type PlaybackMemo,
   type PlaySupport,
   type WatchStateRow,
@@ -70,6 +87,7 @@ import {
   type UserItemDataDto,
 } from '@aiostreams/core';
 import { stremioStreamRateLimiter } from '../../middlewares/ratelimit.js';
+import { storedPreferences } from './preferences.js';
 import { StaticFiles } from '../../utils/static-errors.js';
 import {
   ANDROID_PLAYER_CLIENT,
@@ -140,6 +158,86 @@ export async function caughtUpOn(
   return aired.every((ref) => rows.get(itemKeyFor(ref))?.played);
 }
 
+/** A channel with its number and what airs on it now, from its own schedule or its guide page. */
+export async function channelItem(
+  ctx: JellyfinRequestContext,
+  meta: MetaPreview,
+  playstate?: WatchStateRow
+): Promise<JellyfinItem> {
+  const now = Date.now();
+  const scope = ctx.scope();
+  const airing =
+    airingAt(programmesOf(meta), now) ??
+    airingAt(
+      (
+        await programmesFor(await ctx.engine(), scope, [meta], now, now + 1)
+      ).get(`${meta.type}|${meta.id}`)?.programmes ?? [],
+      now
+    );
+  return buildChannelItem(ctx.build, meta, {
+    number: await channelNumberOf(scope, meta),
+    airing,
+    playstate,
+  });
+}
+
+/** Listed channels with what is on each now, read from their guide pages together. */
+export async function channelListItems(
+  ctx: JellyfinRequestContext,
+  channels: { meta: MetaPreview; number?: string }[],
+  current = true
+): Promise<JellyfinItem[]> {
+  const now = Date.now();
+  const guide = current
+    ? await programmesFor(
+        await ctx.engine(),
+        ctx.scope(),
+        channels.map((c) => c.meta),
+        now,
+        now + 1
+      )
+    : undefined;
+  return attachUserData(
+    ctx,
+    channels.map(({ meta, number }) =>
+      buildChannelItem(ctx.build, meta, {
+        number,
+        airing: airingAt(
+          guide?.get(`${meta.type}|${meta.id}`)?.programmes ?? [],
+          now
+        ),
+      })
+    )
+  );
+}
+
+async function programItem(
+  ctx: JellyfinRequestContext,
+  d: ProgramDescriptor
+): Promise<JellyfinItem | null> {
+  const meta = await getMeta(ctx, d.t, d.i);
+  const channelMeta = meta
+    ? { ...meta, id: d.i, type: d.t }
+    : ({ id: d.i, type: d.t, name: d.i } as MetaPreview);
+  const own = programmesOf(meta).find((p) => p.start === d.at);
+  const programme =
+    own ??
+    (
+      await programmesFor(
+        await ctx.engine(),
+        ctx.scope(),
+        [channelMeta],
+        d.at,
+        d.at + 1
+      )
+    )
+      .get(`${d.t}|${d.i}`)
+      ?.programmes.find((p) => p.start === d.at);
+  if (!programme) return null;
+  const channel = await channelItem(ctx, channelMeta);
+  return buildProgramItem(ctx.build, channelMeta, programme, channel);
+}
+
 /** Batched user data for every content item in a list. */
 export async function attachUserData(
   ctx: JellyfinRequestContext,
@@ -156,7 +254,10 @@ export async function attachUserData(
       d.k === 'genre' ||
       d.k === 'person' ||
       d.k === 'source' ||
-      d.k === 'season'
+      d.k === 'part' ||
+      d.k === 'season' ||
+      d.k === 'livetv' ||
+      d.k === 'program'
     )
       continue;
     keyed.push({ item, key: itemKeyOf(d), ref: contentRefOf(d) });
@@ -234,6 +335,35 @@ function knownMemberCount(
   return undefined;
 }
 
+async function withCollectionParts(
+  ctx: JellyfinRequestContext,
+  item: JellyfinItem,
+  d: { t: string; i: string },
+  meta: ParsedMeta
+): Promise<void> {
+  const parts = await collectionParts(await ctx.engine(), meta);
+  if (parts.length < 2) return;
+  item.aiostreams = {
+    ...(item.aiostreams as object | undefined),
+    ...(meta.collection?.layout === 'rows' && { layout: 'rows' }),
+    ...(meta.collection?.showAll === false && { showAll: false }),
+    sources: parts.map(({ source, name, kind }) => ({
+      id: encodeItemId({
+        k: 'part',
+        t: d.t,
+        i: d.i,
+        ...(source && {
+          st: source.type,
+          c: source.catalogId,
+          ...(source.genre && { g: source.genre }),
+        }),
+      }),
+      name: name ?? item.Name,
+      ...(kind && { collectionType: kind }),
+    })),
+  };
+}
+
 export async function itemsFromPreviews(
   ctx: JellyfinRequestContext,
   previews: MetaPreview[],
@@ -262,6 +392,50 @@ export async function viewItems(
 ): Promise<JellyfinItem[]> {
   const views = await ctx.views();
   return views.map((v) => buildView(ctx.build, v.catalog, v.collectionType));
+}
+
+/** The libraries, Live TV when there are channels, and as in Jellyfin once the user has a playlist, their folder. */
+export async function userViews(
+  ctx: JellyfinRequestContext
+): Promise<JellyfinItem[]> {
+  const [views, live, playlists] = await Promise.all([
+    viewItems(ctx),
+    ctx.engine().then(liveCatalogs),
+    JellyfinPlaylistRepository.any(playlistOwner(ctx)),
+  ]);
+  return [
+    ...views,
+    ...(live.length ? [buildLiveTvView(ctx.build, live)] : []),
+    ...(playlists ? [buildPlaylistsFolder(ctx.build)] : []),
+  ];
+}
+
+export function playlistOwner(ctx: JellyfinRequestContext): PlaylistOwner {
+  return { uuid: ctx.uuid, profile: ctx.profile.id };
+}
+
+/** A playlist, pictured by its first title, or that episode's show. */
+export async function playlistItem(
+  ctx: JellyfinRequestContext,
+  playlist: JellyfinPlaylist
+): Promise<JellyfinItem> {
+  const first = playlist.items[0]
+    ? await decodeForRequest(ctx, playlist.items[0])
+    : null;
+  const built =
+    first?.kind === 'descriptor'
+      ? await itemFromDescriptor(ctx, first.descriptor, { bare: true }).catch(
+          () => null
+        )
+      : null;
+  const pictured =
+    built?.Type === 'Episode' ? (built.SeriesId as string) : built?.Id;
+  const images = pictured ? ((await recallImages(pictured)) ?? {}) : {};
+  return buildPlaylist(
+    ctx.build,
+    { ...playlist, count: playlist.items.length },
+    images
+  );
 }
 
 function episodeRef(
@@ -430,10 +604,17 @@ function findVideo(
   return null;
 }
 
+const NO_META_OVERVIEW =
+  'None of the addons in your configuration has details for this title. Add a metadata addon that covers it, then refresh.';
+
 export async function itemFromDescriptor(
   ctx: JellyfinRequestContext,
   d: JellyfinDescriptor,
-  opts: { playstate?: WatchStateRow } = {}
+  opts: {
+    playstate?: WatchStateRow;
+    /** Without user data, which a list attaches for all its items at once. */
+    bare?: boolean;
+  } = {}
 ): Promise<JellyfinItem | null> {
   switch (d.k) {
     case 'view': {
@@ -467,6 +648,10 @@ export async function itemFromDescriptor(
     }
     case 'source':
       return null;
+    case 'livetv':
+      return buildLiveTvView(ctx.build, liveCatalogs(await ctx.engine()));
+    case 'program':
+      return programItem(ctx, d);
     case 'boxset': {
       const meta = await getMeta(ctx, d.t, d.i);
       if (!meta || (!meta.collection && !meta.videos?.length)) return null;
@@ -475,8 +660,13 @@ export async function itemFromDescriptor(
         { ...meta, type: d.t },
         { boxset: true, childCount: knownMemberCount(meta) }
       );
-      return attachUserData(ctx, [item]).then(([built]) => built);
+      await withCollectionParts(ctx, item, d, meta);
+      return opts.bare
+        ? item
+        : attachUserData(ctx, [item]).then(([built]) => built);
     }
+    case 'part':
+      return null;
     case 'movie':
     case 'series': {
       const meta = await getMeta(ctx, d.t, d.i);
@@ -489,13 +679,25 @@ export async function itemFromDescriptor(
       }
       const base = meta
         ? { ...meta, id: d.i, type: d.t }
-        : ({ id: d.i, type: d.t, name: d.i } as MetaPreview);
+        : ({
+            id: d.i,
+            type: d.t,
+            name: d.i,
+            description: NO_META_OVERVIEW,
+          } as MetaPreview);
       const asBoxset =
         !(d.k === 'movie' && d.p) &&
         (!!meta?.collection ||
           (d.k === 'movie' &&
             (meta?.videos?.length ?? 0) > 1 &&
             !hasProgrammeVideos(meta)));
+      if (d.k === 'movie' && !asBoxset && isChannel(d.t, meta)) {
+        const channel = await channelItem(ctx, base, opts.playstate);
+        if (!meta) channel.aiostreams = { noMeta: true };
+        return opts.bare
+          ? channel
+          : attachUserData(ctx, [channel]).then(([built]) => built);
+      }
       const item = buildContentItem(ctx.build, base, {
         playstate: opts.playstate,
         boxset: asBoxset,
@@ -506,9 +708,17 @@ export async function itemFromDescriptor(
             ? meta?.videos?.length || undefined
             : undefined,
       });
-      if (asBoxset) item.Id = encodeItemId(d);
+      if (asBoxset) {
+        item.Id = encodeItemId(d);
+        await withCollectionParts(ctx, item, d, meta!);
+      }
+      if (!meta) item.aiostreams = { noMeta: true };
+      if (d.k === 'movie' && !asBoxset) {
+        const ids = item.ProviderIds as Record<string, string> | undefined;
+        item.ProviderIds = { ...ids, ...(await filmAnimeIds(base, ids)) };
+      }
       // A show is played by its episodes, which its own row does not hold.
-      if (!opts.playstate || d.k === 'series')
+      if (!opts.bare && (!opts.playstate || d.k === 'series'))
         await attachUserData(ctx, [item]);
       return item;
     }
@@ -538,7 +748,11 @@ export async function itemFromDescriptor(
       };
       const row =
         opts.playstate ??
-        (await watchRowsFor(ctx.watch, [contentRefOf(d)])).get(itemKeyOf(d));
+        (opts.bare
+          ? undefined
+          : (await watchRowsFor(ctx.watch, [contentRefOf(d)])).get(
+              itemKeyOf(d)
+            ));
       return buildEpisode(ctx.build, meta, seriesItem, group, video, row);
     }
   }
@@ -573,7 +787,13 @@ export async function summaryItem(
   ctx: JellyfinRequestContext,
   row: Pick<
     WatchStateRow,
-    'itemKey' | 'mediaType' | 'baseId' | 'season' | 'episode' | 'videoId'
+    | 'itemKey'
+    | 'kind'
+    | 'mediaType'
+    | 'baseId'
+    | 'season'
+    | 'episode'
+    | 'videoId'
   > & { durationMs: number }
 ): Promise<JellyfinItem | null> {
   const key = `${ctx.userId}|${ctx.scope()}|${row.itemKey}|${row.durationMs}`;
@@ -738,9 +958,7 @@ export function nothingToPlayPath(
 export async function trackPreferences(
   ctx: JellyfinRequestContext
 ): Promise<TrackPreferences> {
-  return trackPreferencesFrom(
-    await JellyfinRepository.getUserConfiguration(ctx.watch)
-  );
+  return trackPreferencesFrom(await storedPreferences(ctx.watch));
 }
 
 /** MediaSources for an item, from a memo; the first source carries `firstId`. */
@@ -752,7 +970,8 @@ export function mediaSourcesFrom(
     firstId: string;
     tracks: TrackPreferences;
     requestedMsid?: string;
-    onlyRequested?: boolean;
+    offered?: MediaSourceRecord[];
+    fields?: ReadonlySet<string>;
     support?: PlaySupport;
     profile?: DeviceProfile;
     hasSegments?: boolean;
@@ -767,15 +986,12 @@ export function mediaSourcesFrom(
         header: (name) => req.get(name),
         query: req.query as Record<string, unknown>,
       }).token;
-  let ordered = offeredSources(
-    memo.sources,
-    opts.support ?? {},
-    maxVersionsFor(ctx)
-  );
+  let ordered =
+    opts.offered ??
+    offeredSources(memo.sources, opts.support ?? {}, maxVersionsFor(ctx));
   if (opts.requestedMsid) {
     const idx = ordered.findIndex((s) => s.msid === opts.requestedMsid);
-    if (idx >= 0 && opts.onlyRequested) ordered = [ordered[idx]];
-    else if (idx > 0)
+    if (idx > 0)
       ordered = [
         ordered[idx],
         ...ordered.slice(0, idx),
@@ -796,6 +1012,7 @@ export function mediaSourcesFrom(
       noticePath: nothingToPlayPath(req, ctx),
       tracks: opts.tracks,
       originalLanguage: memo.titleMetadata?.originalLanguage,
+      fields: opts.fields,
     })
   );
 }
@@ -807,7 +1024,7 @@ function rememberMarker(ctx: JellyfinRequestContext, itemId: string): string {
     uuid: ctx.uuid,
     encryptedPassword: ctx.encryptedPassword,
     itemId,
-    persona: ctx.persona?.id,
+    profile: ctx.profile.id || undefined,
   }).catch(() => undefined);
   return marker;
 }
@@ -925,6 +1142,14 @@ export async function itemForId(
 ): Promise<JellyfinItem | null> {
   const decoded = await decodeForRequest(ctx, raw);
   if (!decoded) return null;
+  if (decoded.kind === 'playlists') return buildPlaylistsFolder(ctx.build);
+  if (decoded.kind === 'playlist') {
+    const playlist = await JellyfinPlaylistRepository.get(
+      playlistOwner(ctx),
+      decoded.id
+    );
+    return playlist ? playlistItem(ctx, playlist) : null;
+  }
   if (decoded.kind === 'source') {
     const pointer = await resolveByMediaSource(decoded.msid);
     if (!pointer || pointer.uuid !== ctx.uuid) return null;

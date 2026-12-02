@@ -33,7 +33,7 @@ test('migration registry preserves published IDs and has an ordered unique range
     ids.filter((id) => id >= 900012 && id <= 900040),
     Array.from({ length: 29 }, (_, i) => 900012 + i)
   );
-  assert.deepEqual(ids.slice(-3), [900041, 900042, 901001]);
+  assert.deepEqual(ids.slice(-3), [900043, 900044, 901001]);
   assert.equal(
     MIGRATIONS.find(({ name }) => name === 'watch_session_tracks')?.id,
     900040

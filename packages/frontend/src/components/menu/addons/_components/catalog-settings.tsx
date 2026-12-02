@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { CatalogModification, UserData } from '@aiostreams/core';
 import { useUserData } from '@/context/userData';
+import { usePageEntered } from '@/components/shared/page-wrapper';
 import { SettingsCard } from '../../../shared/settings-card';
 import { Button, IconButton } from '@aiostreams/ui/button';
 import { Checkbox } from '@aiostreams/ui/checkbox';
@@ -56,6 +57,12 @@ import {
 } from './catalog-order';
 import type { MergeRequest } from './merged-catalogs';
 import { useStatus } from '@/context/status';
+import { useAudiences } from '@/hooks/variants';
+import type { Toggle } from '@/lib/audiences';
+import {
+  AudienceModal,
+  type AudienceTarget,
+} from '../../../shared/audience-modal';
 
 const MODIFIERS = [restrictToVerticalAxis];
 const FIRST_ROWS = 30;
@@ -74,6 +81,16 @@ const STATUS_OPTIONS: { value: Status; label: string }[] = [
 ];
 
 type AddonList = 'newCatalogsDisabled' | 'upstreamCatalogOrder';
+
+const catalogToggle = (c: CatalogModification): Toggle => ({
+  label: c.name || c.id,
+  entries: [
+    { root: 'catalogModifications', match: { id: c.id, type: c.type } },
+    ...(isMerged(c)
+      ? [{ root: 'mergedCatalogs' as const, match: { id: c.id } }]
+      : []),
+  ],
+});
 
 function sourceKey(encoded: string): string {
   const params = new URLSearchParams(encoded);
@@ -99,6 +116,17 @@ export function CatalogSettingsCard({
   upstreamKeys: string[];
 }) {
   const { userData, setUserData } = useUserData();
+  const who = useAudiences();
+  const [audienceTarget, setAudienceTarget] = useState<AudienceTarget | null>(
+    null
+  );
+  const openAudiences = useCallback((catalog: CatalogModification) => {
+    const toggle = catalogToggle(catalog);
+    setAudienceTarget({
+      title: `Who gets ${toggle.label}`,
+      toggles: [toggle],
+    });
+  }, []);
 
   const mergedCatalogsCountRef = useRef(userData.mergedCatalogs?.length ?? 0);
   useEffect(() => {
@@ -119,10 +147,14 @@ export function CatalogSettingsCard({
     [userData.mergedCatalogs]
   );
 
-  const offPresets = useMemo(
-    () => disabledPresets(userData.presets),
-    [userData.presets]
-  );
+  // Catalogs stay listed while their addon is on for anyone.
+  const offPresets = useMemo(() => {
+    const off = disabledPresets(userData.presets);
+    for (const view of who.views)
+      for (const preset of view.presets ?? [])
+        if (preset.enabled) off.delete(preset.instanceId);
+    return off;
+  }, [userData.presets, who.views]);
   const catalogs = useMemo(
     () =>
       (userData.catalogModifications ?? []).filter(
@@ -200,12 +232,14 @@ export function CatalogSettingsCard({
   }, [catalogs, deferredSearch, addons, type, status, newCatalogs]);
   const visibleKeys = useMemo(() => visible.map(catalogKey), [visible]);
 
-  // The first screenful mounts at once; the rest follows without blocking.
+  // The first screenful mounts at once; the rest follows without blocking,
+  // once the page has animated in.
+  const entered = usePageEntered();
   const [rowLimit, setRowLimit] = useState(FIRST_ROWS);
   useEffect(() => {
-    if (rowLimit < visible.length)
+    if (entered && rowLimit < visible.length)
       startTransition(() => setRowLimit(Number.POSITIVE_INFINITY));
-  }, [rowLimit, visible.length]);
+  }, [entered, rowLimit, visible.length]);
   const rendered = useMemo(
     () => (rowLimit < visible.length ? visible.slice(0, rowLimit) : visible),
     [visible, rowLimit]
@@ -445,7 +479,7 @@ export function CatalogSettingsCard({
     <SettingsCard
       title="Catalogs"
       id="catalogs"
-      description="Rename, reorder, and toggle your catalogs, and apply modifications like RPDB posters and shuffling. Adjusting catalogs may require a reinstall - if it does, a pop-up will tell you."
+      description="Rename, reorder, and toggle your catalogs, and apply modifications like RPDB posters and shuffling. Select several and use Actions to merge them into one. Adjusting catalogs may require a reinstall - if it does, a pop-up will tell you."
       action={
         <IconButton
           size="sm"
@@ -584,6 +618,21 @@ export function CatalogSettingsCard({
                 >
                   Move to bottom
                 </DropdownMenuItem>
+                {who.available && (
+                  <DropdownMenuItem
+                    disabled={none}
+                    onSelect={() =>
+                      setAudienceTarget({
+                        title: `Who gets ${selectedCount} catalog${selectedCount === 1 ? '' : 's'}`,
+                        toggles: visible
+                          .filter((c) => selected.has(catalogKey(c)))
+                          .map(catalogToggle),
+                      })
+                    }
+                  >
+                    Choose who gets them…
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   disabled={
@@ -683,6 +732,8 @@ export function CatalogSettingsCard({
                         onMove={moveCatalog}
                         onToggleEnabled={toggleCatalog}
                         onEditMerged={editMerged}
+                        audienceSummary={who.summary(catalogToggle(catalog))}
+                        onAudiences={who.available ? openAudiences : undefined}
                       />
                     );
                   })}
@@ -692,6 +743,11 @@ export function CatalogSettingsCard({
           )}
         </>
       )}
+      <AudienceModal
+        who={who}
+        target={audienceTarget}
+        onClose={() => setAudienceTarget(null)}
+      />
     </SettingsCard>
   );
 }

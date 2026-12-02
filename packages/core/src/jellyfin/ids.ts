@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import type { Manifest } from '../db/schemas.js';
 import { JellyfinRepository } from '../db/repositories/jellyfin.js';
 import { Cache } from '../utils/cache.js';
@@ -20,10 +20,11 @@ const logger = createLogger('jellyfin');
  * 16-byte ids, rendered as 32 lowercase hex. Byte 0 says what follows:
  *   a1 packed content (kind, id type, media type, numeric id, season, episode)
  *   a2 view    a3 genre    a5 person    a6 media source    a7 studio
- *   b2 hashed content
+ *   a8 playlist    a9 programme (channel key, start minute)    b2 hashed content
  * Packed ids need no storage. Views and genres are found by scanning the
  * config's catalogs, persons live in a cache, media sources in the playback
- * memo, and hashed content in a small durable table.
+ * memo, playlists in their own table, and hashed content in a small durable
+ * table, which also holds one row per channel for its programmes.
  */
 const MARK_PACKED = 0xa1;
 const MARK_VIEW = 0xa2;
@@ -32,6 +33,8 @@ const MARK_PERSON = 0xa5;
 const MARK_SOURCE = 0xa6;
 /* Never decoded: a studio has nothing to browse. */
 const MARK_STUDIO = 0xa7;
+const MARK_PLAYLIST = 0xa8;
+const MARK_PROGRAM = 0xa9;
 const MARK_HASHED = 0xb2;
 
 const KIND_CODES: Record<ContentDescriptor['k'], number> = {
@@ -98,11 +101,28 @@ function sha(text: string): Buffer {
   return createHash('sha256').update(text).digest();
 }
 
+// Ids repeat across requests: a page's channels and genres, and every genre
+// a group's id is checked against while decoding it.
+const hashed = new Map<string, string>();
+const HASHED_MAX = 50_000;
+
+function remembered(key: string, make: () => string): string {
+  let id = hashed.get(key);
+  if (id === undefined) {
+    if (hashed.size >= HASHED_MAX) hashed.clear();
+    id = make();
+    hashed.set(key, id);
+  }
+  return id;
+}
+
 function marked(mark: number, text: string): string {
-  const buf = Buffer.alloc(16);
-  buf[0] = mark;
-  sha(text).copy(buf, 1, 0, 15);
-  return buf.toString('hex');
+  return remembered(`${mark}|${text}`, () => {
+    const buf = Buffer.alloc(16);
+    buf[0] = mark;
+    sha(text).copy(buf, 1, 0, 15);
+    return buf.toString('hex');
+  });
 }
 
 function rebuildBaseId(idType: string, numeric: number): string {
@@ -284,6 +304,8 @@ export function canonicalDescriptor(d: JellyfinDescriptor): string {
     case 'series':
     case 'boxset':
       return `${d.k}|${d.t}|${d.i}`;
+    case 'part':
+      return `part|${d.t}|${d.i}|${d.st ?? ''}|${d.c ?? ''}|${d.g ?? ''}`;
     case 'season':
       return `season|${d.t}|${d.i}|${d.s}`;
     case 'episode':
@@ -292,6 +314,10 @@ export function canonicalDescriptor(d: JellyfinDescriptor): string {
       return d.i ? `person|${d.n}|${d.i}` : `person|${d.n}`;
     case 'source':
       return `source|${d.h}`;
+    case 'livetv':
+      return 'livetv';
+    case 'program':
+      return `program|${d.t}|${d.i}|${d.at}`;
   }
 }
 
@@ -340,6 +366,30 @@ export function viewId(type: string, catalogId: string): string {
   return marked(MARK_VIEW, `view|${type}|${catalogId}`);
 }
 
+export const LIVE_TV_VIEW_ID = marked(MARK_VIEW, 'livetv');
+
+const MINUTE_MS = 60_000;
+
+/** The stored row a channel's programme ids point back to: theirs, with no start. */
+function programKeyId(id: string): string {
+  return `${id.slice(0, 24)}00000000`;
+}
+
+function programId(d: Extract<JellyfinDescriptor, { k: 'program' }>): string {
+  const channel = remembered(`program|${d.t}|${d.i}`, () => {
+    const buf = Buffer.alloc(12);
+    buf[0] = MARK_PROGRAM;
+    sha(`program|${d.t}|${d.i}`).copy(buf, 1, 0, 11);
+    return buf.toString('hex');
+  });
+  const minute = Math.floor(d.at / MINUTE_MS)
+    .toString(16)
+    .padStart(8, '0');
+  const id = channel + minute;
+  rememberHashed(programKeyId(id), { k: 'program', t: d.t, i: d.i, at: 0 });
+  return id;
+}
+
 export function genreId(
   type: string,
   catalogId: string,
@@ -365,6 +415,14 @@ export function mediaSourceId(uuid: string, identity: string): string {
   return marked(MARK_SOURCE, `source|${uuid}|${identity}`);
 }
 
+export function newPlaylistId(): string {
+  const buf = randomBytes(16);
+  buf[0] = MARK_PLAYLIST;
+  return buf.toString('hex');
+}
+
+export const PLAYLISTS_FOLDER_ID = marked(MARK_PLAYLIST, 'playlists');
+
 /** The id of the "Load versions" source, derived so nothing has to store it. */
 export function resolveMarkerId(uuid: string, itemId: string): string {
   return mediaSourceId(uuid, `resolve|${itemId}`);
@@ -380,8 +438,12 @@ export function encodeItemId(d: JellyfinDescriptor): string {
       return personId(d);
     case 'source':
       return d.h;
+    case 'livetv':
+      return LIVE_TV_VIEW_ID;
+    case 'program':
+      return programId(d);
     default: {
-      const packed = tryPack(d);
+      const packed = d.k === 'part' ? null : tryPack(d);
       if (packed) return packed;
       const id = marked(MARK_HASHED, canonicalDescriptor(d));
       rememberHashed(id, d);
@@ -396,7 +458,9 @@ export interface DecodeScope {
 
 export type DecodedId =
   | { kind: 'descriptor'; descriptor: JellyfinDescriptor }
-  | { kind: 'source'; msid: string };
+  | { kind: 'source'; msid: string }
+  | { kind: 'playlist'; id: string }
+  | { kind: 'playlists' };
 
 /**
  * Whether decoding this id needs the catalog list, which only view and genre
@@ -407,6 +471,17 @@ export function idNeedsCatalogs(raw: string): boolean {
   if (!/^[0-9a-f]{32}$/.test(hex)) return false;
   const mark = Buffer.from(hex.slice(0, 2), 'hex')[0];
   return mark === MARK_VIEW || mark === MARK_GENRE;
+}
+
+async function storedDescriptor(
+  hex: string
+): Promise<JellyfinDescriptor | undefined> {
+  const cached = await idCache.get(hex).catch(() => undefined);
+  if (cached) return cached;
+  const stored = await JellyfinRepository.lookupId<JellyfinDescriptor>(hex);
+  if (stored)
+    void idCache.set(hex, stored, ID_CACHE_TTL).catch(() => undefined);
+  return stored ?? undefined;
 }
 
 export async function decodeItemId(
@@ -422,6 +497,8 @@ export async function decodeItemId(
       return d ? { kind: 'descriptor', descriptor: d } : null;
     }
     case MARK_VIEW: {
+      if (hex === LIVE_TV_VIEW_ID)
+        return { kind: 'descriptor', descriptor: { k: 'livetv' } };
       for (const c of scope.catalogs ?? []) {
         if (viewId(c.type, c.id) === hex) {
           return {
@@ -459,13 +536,19 @@ export async function decodeItemId(
     }
     case MARK_SOURCE:
       return { kind: 'source', msid: hex };
+    case MARK_PLAYLIST:
+      return hex === PLAYLISTS_FOLDER_ID
+        ? { kind: 'playlists' }
+        : { kind: 'playlist', id: hex };
     case MARK_HASHED: {
-      const cached = await idCache.get(hex).catch(() => undefined);
-      if (cached) return { kind: 'descriptor', descriptor: cached };
-      const stored = await JellyfinRepository.lookupId<JellyfinDescriptor>(hex);
-      if (!stored) return null;
-      void idCache.set(hex, stored, ID_CACHE_TTL).catch(() => undefined);
-      return { kind: 'descriptor', descriptor: stored };
+      const stored = await storedDescriptor(hex);
+      return stored ? { kind: 'descriptor', descriptor: stored } : null;
+    }
+    case MARK_PROGRAM: {
+      const channel = await storedDescriptor(programKeyId(hex));
+      if (channel?.k !== 'program') return null;
+      const at = buf.readUInt32BE(12) * MINUTE_MS;
+      return { kind: 'descriptor', descriptor: { ...channel, at } };
     }
     default:
       return null;
@@ -494,9 +577,9 @@ export function uuidToUserId(uuid: string): string {
 }
 
 /** The account keeps the bare uuid id, which signed-in clients already hold. */
-export function personaUserId(uuid: string, persona: string): string {
-  if (!persona) return uuidToUserId(uuid);
-  return sha(`jellyfin-persona:${uuid}:${persona}`)
+export function profileUserId(uuid: string, profile: string): string {
+  if (!profile) return uuidToUserId(uuid);
+  return sha(`jellyfin-persona:${uuid}:${profile}`)
     .toString('hex')
     .slice(0, 32);
 }
@@ -523,7 +606,13 @@ export function watchRowEpisode(
 export function descriptorForWatchRow(
   row: Pick<
     WatchStateRow,
-    'mediaType' | 'baseId' | 'season' | 'episode' | 'videoId' | 'matchKey'
+    | 'kind'
+    | 'mediaType'
+    | 'baseId'
+    | 'season'
+    | 'episode'
+    | 'videoId'
+    | 'matchKey'
   >
 ): ContentDescriptor {
   const at = watchRowEpisode(row);
@@ -537,7 +626,7 @@ export function descriptorForWatchRow(
       v: row.videoId ?? row.baseId,
     };
   }
-  return row.mediaType === 'movie'
+  return row.mediaType === 'movie' || row.kind === 'movie'
     ? { k: 'movie', t: row.mediaType, i: row.baseId }
     : { k: 'series', t: row.mediaType, i: row.baseId };
 }

@@ -1,5 +1,6 @@
 import React from 'react';
-import { useLatest } from '../use-latest';
+import { useLatest } from '@/hooks/use-latest';
+import { usePageShown } from '@/lib/page-shown';
 import { action, actionsFor, type ActionId } from './actions';
 import {
   activate,
@@ -17,7 +18,10 @@ import { keyInput } from './keys';
 import { setRepeating } from './glide';
 
 /** False passes the input on; a function a `Hold+` handler returns runs when the key is let go. */
-export type ActionHandler = (input: string) => boolean | void | (() => void);
+export type ActionHandler = (
+  input: string,
+  repeat: boolean
+) => boolean | void | (() => void);
 
 type Outcome = boolean | (() => void);
 
@@ -42,19 +46,25 @@ export function onAction(
   return () => void entries.delete(entry);
 }
 
+/** Off on a page kept hidden behind another. */
 export function useAction(
   id: ActionId,
   run: ActionHandler,
   enabled = true
 ): void {
   const latest = useLatest(run);
+  const on = enabled && usePageShown();
   React.useEffect(() => {
-    if (!enabled) return;
-    return onAction(id, (input) => latest.current(input));
-  }, [id, enabled, latest]);
+    if (!on) return;
+    return onAction(id, (input, repeat) => latest.current(input, repeat));
+  }, [id, on, latest]);
 }
 
-function runHandlers(ids: readonly ActionId[], input: string): Outcome {
+function runHandlers(
+  ids: readonly ActionId[],
+  input: string,
+  repeat = false
+): Outcome {
   // Back closes an open dialog or menu first, as Esc does.
   if (ids.includes('back') && overlayOpen()) {
     sendKey('Escape', { quiet: true });
@@ -66,7 +76,7 @@ function runHandlers(ids: readonly ActionId[], input: string): Outcome {
       (a, b) => Number(a.fallback) - Number(b.fallback) || b.order - a.order
     );
   for (const e of ordered) {
-    const result = e.run(input);
+    const result = e.run(input, repeat);
     if (result !== false) return typeof result === 'function' ? result : true;
   }
   return false;
@@ -74,6 +84,10 @@ function runHandlers(ids: readonly ActionId[], input: string): Outcome {
 
 export const runAction = (id: ActionId, input = ''): boolean =>
   !!runHandlers([id], input);
+
+/** Whether Back would reach its fallback, with no overlay or handler taking it first. */
+export const backIsFree = (): boolean =>
+  !overlayOpen() && ![...entries].some((e) => e.id === 'back' && !e.fallback);
 
 let keys = false;
 
@@ -128,7 +142,8 @@ export function dispatch(input: string, repeat = false): Outcome {
         (id) =>
           (!repeat || action(id).repeat) && (!inDialog || worksInDialogs(id))
       ),
-      input
+      input,
+      repeat
     );
   } finally {
     setRepeating(false);
@@ -209,7 +224,8 @@ function takesHold(e: KeyboardEvent, input: string): boolean {
 
 function onKeyUp(e: KeyboardEvent): void {
   down.delete(e.key);
-  if (holding?.key !== e.key) return;
+  // An autofill's keyup is a plain event with no key.
+  if (!holding || holding.key !== e.key) return;
   swallow(e);
   const { release } = holding;
   holding = null;
@@ -233,6 +249,8 @@ export const mediaKeyJustTaken = () => performance.now() - mediaKeyAt < 500;
 /** When each key last went down, since Android's web view sends a held key's repeats without `repeat`. */
 const down = new Map<string, number>();
 const repeats = new WeakSet<KeyboardEvent>();
+
+export const isRepeat = (e: KeyboardEvent) => repeats.has(e);
 
 /**
  * Held keys repeat at most this often, and only once the last press reached
@@ -361,23 +379,23 @@ function onWheel(e: WheelEvent): void {
   }
 }
 
-export function startInput(): () => void {
+export function startInput(target: Window = window): () => void {
   const early = (e: KeyboardEvent) => onKey(e, true);
   const late = (e: KeyboardEvent) => onKey(e, false);
-  window.addEventListener('keydown', early, true);
-  window.addEventListener('keydown', late);
-  window.addEventListener('keyup', onKeyUp, true);
-  window.addEventListener('blur', onBlur);
-  window.addEventListener('wheel', onWheel, { passive: true });
-  window.addEventListener('pointerdown', onPointer, true);
-  window.addEventListener('focusin', onFocus, true);
+  target.addEventListener('keydown', early, true);
+  target.addEventListener('keydown', late);
+  target.addEventListener('keyup', onKeyUp, true);
+  target.addEventListener('blur', onBlur);
+  target.addEventListener('wheel', onWheel, { passive: true });
+  target.addEventListener('pointerdown', onPointer, true);
+  target.addEventListener('focusin', onFocus, true);
   return () => {
-    window.removeEventListener('focusin', onFocus, true);
-    window.removeEventListener('pointerdown', onPointer, true);
-    window.removeEventListener('keyup', onKeyUp, true);
-    window.removeEventListener('blur', onBlur);
-    window.removeEventListener('keydown', early, true);
-    window.removeEventListener('keydown', late);
-    window.removeEventListener('wheel', onWheel);
+    target.removeEventListener('focusin', onFocus, true);
+    target.removeEventListener('pointerdown', onPointer, true);
+    target.removeEventListener('keyup', onKeyUp, true);
+    target.removeEventListener('blur', onBlur);
+    target.removeEventListener('keydown', early, true);
+    target.removeEventListener('keydown', late);
+    target.removeEventListener('wheel', onWheel);
   };
 }

@@ -19,6 +19,7 @@ import usersRouter from './users.js';
 import quickConnectRouter from './quickconnect.js';
 import segmentsRouter from './segments.js';
 import stubsRouter from './stubs.js';
+import liveTvRouter from './livetv.js';
 import syncPlayRouter from './syncplay.js';
 import remoteRouter from './remote.js';
 import libraryRouter from './library.js';
@@ -26,6 +27,7 @@ import playbackRouter from './playback.js';
 import subtitlesRouter from './subtitles.js';
 import imagesRouter from './images.js';
 import playstateRouter from './playstate.js';
+import playlistsRouter from './playlists.js';
 import webRouter from './web.js';
 import { jellyfinWebRoot } from '../../app.js';
 
@@ -214,8 +216,10 @@ export function createJellyfinRouter(): Router {
   router.use(subtitlesRouter);
   router.use(imagesRouter);
   router.use(playstateRouter);
+  router.use(playlistsRouter);
   router.use(libraryRouter);
   router.use(segmentsRouter);
+  router.use(liveTvRouter);
   router.use(stubsRouter);
   router.use((req, res) => {
     res.status(404).json({

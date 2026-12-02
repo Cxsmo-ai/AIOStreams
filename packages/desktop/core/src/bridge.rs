@@ -1,11 +1,13 @@
 //! Messages between the page and the shell.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::discord::Presence;
+use crate::licenses::LicenseList;
 use crate::now_playing::{self, MediaKey};
 use crate::playback::{Change, Chapter, Load, PlayerState, Settings, Style, SubtitleLine, Track};
 
@@ -17,6 +19,37 @@ pub const PROTOCOL_VERSION: u32 = 2;
 pub enum UpdateChannel {
     Stable,
     Nightly,
+}
+
+/// Where the page's mini player leaves room for the video, in the page's pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoFrame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// Dragged by the app, which then says where it let go.
+    #[serde(default)]
+    pub draggable: bool,
+    /// Under something the page shows over it.
+    #[serde(default)]
+    pub hidden: bool,
+    /// Moves there as the page's card does.
+    #[serde(default)]
+    pub animate: bool,
+    /// The top corners' and the bottom corners'.
+    #[serde(default)]
+    pub radius: f64,
+    #[serde(default)]
+    pub bottom_radius: f64,
+    /// Subtitles show while small.
+    #[serde(default = "shown")]
+    pub subtitles: bool,
+}
+
+fn shown() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,6 +70,11 @@ pub enum Inbound {
         #[serde(default)]
         external: bool,
     },
+    /// Drops the files queued after the playing one.
+    PlayerUnqueue {
+        #[serde(default)]
+        external: bool,
+    },
     PlayerSet {
         #[serde(flatten)]
         change: Change,
@@ -48,11 +86,12 @@ pub enum Inbound {
         #[serde(default)]
         external: bool,
     },
-    /// Adds a subtitle from the server and shows it.
+    /// Adds a subtitle from the server and shows it, in place of track `replace`.
     PlayerSubtitleAdd {
         url: String,
         title: String,
         language: String,
+        replace: Option<u64>,
         #[serde(default)]
         external: bool,
     },
@@ -119,6 +158,15 @@ pub enum Inbound {
     Fullscreen {
         value: Option<bool>,
     },
+    /// Shrinks the window to the video, over other windows; `None` toggles.
+    Pip {
+        value: Option<bool>,
+    },
+    /// The video small over the page, where its mini player leaves room; none fills the window
+    /// behind the page again.
+    PlayerFrame {
+        frame: Option<VideoFrame>,
+    },
     Minimize,
     Close,
     /// Moves the window with the mouse, from a press on the page's title strip.
@@ -149,6 +197,8 @@ pub enum Inbound {
         web: Option<String>,
         server: Option<String>,
     },
+    /// The licences of what the app ships besides the page.
+    Licenses,
     /// Checks for an update and downloads it; `None` keeps the installed channel.
     UpdateCheck {
         channel: Option<UpdateChannel>,
@@ -157,6 +207,11 @@ pub enum Inbound {
     UpdateApply,
     /// An error from the page: uncaught, or passed to `console.error`.
     WebError {
+        message: String,
+    },
+    /// A line the page writes to the app's log.
+    Log {
+        level: PageLogLevel,
         message: String,
     },
     /// What Discord shows the user doing; `None` clears it.
@@ -196,6 +251,44 @@ pub enum Inbound {
     DownloadConfig {
         concurrent: u32,
     },
+}
+
+static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// A page message, or `None` for one this version can't read, logged once per type.
+pub fn parse(body: &str) -> Option<Inbound> {
+    let error = match serde_json::from_str(body) {
+        Ok(message) => return Some(message),
+        Err(e) => e.to_string(),
+    };
+    let kind = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["type"].as_str().map(String::from))
+        .unwrap_or_default();
+    if REFUSED.lock().is_ok_and(|mut r| r.insert(kind.clone())) {
+        if error.starts_with("unknown variant") {
+            log::warn!("ignored {kind} messages, which this version doesn't know");
+        } else {
+            log::warn!("ignored a {kind} message: {error}");
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PageLogLevel {
+    Info,
+    Warn,
+}
+
+impl From<PageLogLevel> for log::Level {
+    fn from(level: PageLogLevel) -> Self {
+        match level {
+            PageLogLevel::Info => log::Level::Info,
+            PageLogLevel::Warn => log::Level::Warn,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +344,8 @@ pub enum Outbound {
     YoutubeResolved {
         request: String,
         url: Option<String>,
+        #[serde(rename = "originalLanguage", skip_serializing_if = "Option::is_none")]
+        original_language: Option<String>,
     },
     PlayerState {
         #[serde(flatten)]
@@ -295,6 +390,10 @@ pub enum Outbound {
         gamma: Option<String>,
         primaries: Option<String>,
     },
+    /// For the app's picture-in-picture window; never sent to the page.
+    VideoAspect {
+        aspect: Option<f64>,
+    },
     PlayerEnded {
         reason: &'static str,
         error: Option<String>,
@@ -317,6 +416,18 @@ pub enum Outbound {
     Fullscreen {
         value: bool,
     },
+    Pip {
+        value: bool,
+    },
+    /// A click on the small video (`tap`), a drag of it starting (`grabbed`), where it is as it
+    /// drags (`moving`), or where the drag let go (`moved`), in the page's pixels.
+    PlayerFrame {
+        event: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        x: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        y: Option<f64>,
+    },
     WindowState {
         maximized: bool,
     },
@@ -327,6 +438,9 @@ pub enum Outbound {
         ffmpeg: Option<String>,
         #[serde(rename = "ac3Encoder")]
         ac3_encoder: bool,
+        /// The graphics card can upscale video itself.
+        #[serde(rename = "superResolution")]
+        super_resolution: bool,
     },
     /// `outputs` is empty where there is no choice.
     VideoOutput {
@@ -341,6 +455,7 @@ pub enum Outbound {
     Diagnostics {
         text: String,
     },
+    Licenses(LicenseList),
     /// `checking`, `downloading`, `ready`, `current`, `error`, or `off` for a
     /// copy Velopack did not install.
     UpdateState {

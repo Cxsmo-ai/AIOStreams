@@ -13,7 +13,7 @@ import {
   syncTrackerRecordsToWatchState,
 } from './tracker-bridge.js';
 
-const scope: WatchScope = { uuid: 'bridge-integration-user', persona: '' };
+const scope: WatchScope = { uuid: 'bridge-integration-user', profile: '' };
 
 async function storeRecord(
   db: SqliteDriver,

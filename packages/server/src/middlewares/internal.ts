@@ -12,6 +12,7 @@ const WHIELIST = [
   '/deepbrid-usenet/play',
   '/deepbrid-usenet/subtitle/convert',
   '/deepbrid-subtitles/download',
+  '/xtream/test',
 ];
 
 export const internalMiddleware = (

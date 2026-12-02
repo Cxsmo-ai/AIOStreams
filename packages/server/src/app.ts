@@ -65,6 +65,8 @@ import {
   harbrr,
   knaben,
   eztv,
+  xtream,
+  m3u,
   therarbg,
   thePirateBay,
   tsukihime,
@@ -124,6 +126,12 @@ export const staticRoot = path.join(__dirname, './static');
 
 app.use(ipMiddleware);
 app.use(loggerMiddleware);
+app.use((_req, res, next) => {
+  if (!appConfig.branding.allowSearchIndexing) {
+    res.setHeader('X-Robots-Tag', 'noindex');
+  }
+  next();
+});
 // Built on the first request: runtime settings are not loaded at module load.
 let jsonParser: express.RequestHandler | undefined;
 app.use((req, res, next) => {
@@ -284,6 +292,8 @@ builtinsRouter.use('/seadex', seadex);
 builtinsRouter.use('/easynews', easynews);
 builtinsRouter.use('/library', library);
 builtinsRouter.use('/kurato', kurato);
+builtinsRouter.use('/xtream', xtream);
+builtinsRouter.use('/m3u', m3u);
 app.use('/builtins', builtinsRouter);
 
 app.use('/blocklist', publicBlocklistRouter);

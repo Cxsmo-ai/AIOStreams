@@ -4,7 +4,7 @@ import { Cache } from '../utils/cache.js';
 import { getSimpleTextHash } from '../utils/crypto.js';
 import { userScopeKey } from '../utils/user-scope.js';
 import type { UserData } from '../db/schemas.js';
-import type { MemoPointer, PlaybackMemo } from './types.js';
+import type { MediaSourceRecord, MemoPointer, PlaybackMemo } from './types.js';
 import { firstWriteOf } from './write-once.js';
 
 /*
@@ -28,6 +28,18 @@ const pointers = Cache.getInstance<string, MemoPointer>(
   'jellyfin-playback-ptr',
   () => MEMO_CAP * (appConfig.jellyfin.maxVersions + POINTER_SPARE)
 );
+/*
+ * A run's versions past the version limit, kept only while a list is chosen
+ * from and without pointers; naming one moves it into the memo.
+ */
+const more = Cache.getInstance<string, MediaSourceRecord[]>(
+  'jellyfin-playback-more',
+  MEMO_CAP
+);
+/* At least long enough to choose from a list on screen. */
+const CHOOSING_SECONDS = 180;
+const moreTtl = () =>
+  Math.max(appConfig.jellyfin.streamCacheTtl, CHOOSING_SECONDS);
 
 /**
  * Identity of the configuration a memo was resolved under, so saving a
@@ -52,12 +64,12 @@ export function newPlaySessionId(): string {
   return randomBytes(16).toString('hex');
 }
 
-function pointerTo(memo: PlaybackMemo, persona?: string): MemoPointer {
+function pointerTo(memo: PlaybackMemo, profile?: string): MemoPointer {
   return {
     uuid: memo.uuid,
     encryptedPassword: memo.encryptedPassword,
     itemId: memo.itemId,
-    persona,
+    profile: profile,
   };
 }
 
@@ -69,9 +81,9 @@ function clientKey(token: string, itemId: string) {
 export async function writePlaybackMemo(
   memo: PlaybackMemo,
   scope: string,
-  persona?: string
+  profile?: string
 ): Promise<void> {
-  const pointer = pointerTo(memo, persona);
+  const pointer = pointerTo(memo, profile);
   await Promise.all([
     memos.set(
       itemKey(memo.uuid, scope, memo.itemId),
@@ -91,6 +103,29 @@ export async function writePlaybackMemo(
   ]).catch(() => undefined);
 }
 
+export async function writeMoreSources(
+  psid: string,
+  sources: MediaSourceRecord[]
+): Promise<void> {
+  await more.set(psid, sources, moreTtl(), true).catch(() => undefined);
+}
+
+/** Every version of the memo's run, or null when those past the limit aren't kept. */
+export async function allSourcesOf(
+  memo: PlaybackMemo
+): Promise<MediaSourceRecord[] | null> {
+  if (!memo.more) return memo.sources;
+  const rest = await more.get(memo.psid).catch(() => undefined);
+  if (!rest) return null;
+  const seen = new Set(memo.sources.map((s) => s.msid));
+  // Notices last.
+  const at = (s: MediaSourceRecord) =>
+    (s.notice ? 1e9 : 0) + (s.extension.index ?? 1e8);
+  return [...memo.sources, ...rest.filter((s) => !seen.has(s.msid))].sort(
+    (a, b) => at(a) - at(b)
+  );
+}
+
 /**
  * Points an id at an item without claiming its streams were resolved; an empty
  * memo in the item's own slot would block the real resolution.
@@ -99,7 +134,7 @@ export async function writeMemoPointer(
   id: string,
   pointer: MemoPointer
 ): Promise<void> {
-  const key = `ptr:${id}:${pointer.encryptedPassword}:${pointer.persona ?? ''}`;
+  const key = `ptr:${id}:${pointer.encryptedPassword}:${pointer.profile ?? ''}`;
   if (!firstWriteOf(key)) return;
   await pointers
     .set(`msid:${id}`, pointer, PLAYBACK_MEMO_TTL, true)
@@ -130,12 +165,12 @@ export async function writeClientSession(
   token: string,
   memo: PlaybackMemo,
   scope: string,
-  persona?: string
+  profile?: string
 ): Promise<void> {
   await pointers
     .set(
       clientKey(token, memo.itemId),
-      { ...pointerTo(memo, persona), scope },
+      { ...pointerTo(memo, profile), scope },
       PLAYBACK_MEMO_TTL,
       true
     )

@@ -14,12 +14,12 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use aiostreams_desktop_core::bridge::{Inbound, Outbound, PROTOCOL_VERSION, origin};
+use aiostreams_desktop_core::bridge::{Inbound, Outbound, PROTOCOL_VERSION, VideoFrame, origin};
 use aiostreams_desktop_core::downloads::{self, Downloads};
 use aiostreams_desktop_core::external::{self, External};
 use aiostreams_desktop_core::playback::{self, PlayerState};
 use aiostreams_desktop_core::player::Player;
-use aiostreams_desktop_core::{discord, now_playing, thumbnails};
+use aiostreams_desktop_core::{discord, licenses, now_playing, thumbnails};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use updates::{Command, Updater};
@@ -28,14 +28,20 @@ use updates::{Command, Updater};
 pub enum UserEvent {
     Emit(String),
     Fullscreen(Option<bool>),
+    Pip(Option<bool>),
+    VideoFrame(Option<VideoFrame>),
     Minimize,
     Close,
+    /// The player closed after the window did.
+    Closed,
     Sync,
     Drag,
     Resize(Edge),
     ToggleMaximize,
     WindowState,
     WindowButtons(bool),
+    #[cfg(target_os = "macos")]
+    FullscreenLeft,
     Link(String),
     LinksReady,
     ChoosePlayer(external::Kind),
@@ -93,6 +99,20 @@ fn portable_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let root = exe.parent()?.parent()?;
     root.join(".portable").is_file().then(|| root.to_path_buf())
+}
+
+/// Beside the app or libmpv, or in a macOS bundle's Resources beside either.
+fn licence_dirs() -> Vec<PathBuf> {
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(PathBuf::from));
+    let libmpv = platform::libmpv_candidates()
+        .into_iter()
+        .filter_map(|p| p.parent().map(PathBuf::from));
+    exe.into_iter()
+        .chain(libmpv)
+        .flat_map(|dir| [dir.join("../Resources"), dir])
+        .collect()
 }
 
 fn web_dir(args: &Args) -> PathBuf {
@@ -205,6 +225,8 @@ pub struct Paths {
     downloads: PathBuf,
     /// Where downloads go until the user picks a folder.
     download_folder: PathBuf,
+    /// The upscaling shader, which mpv only reads from a file.
+    upscaling_hook: PathBuf,
 }
 
 pub struct App {
@@ -237,9 +259,14 @@ fn bridge_script() -> String {
             "__PLATFORM__",
             &serde_json::to_string(platform::PLATFORM).unwrap(),
         )
+        .replace("__PIP__", &platform::PIP.to_string())
         .replace(
             "__DEVICE__",
             &serde_json::to_string(&platform::device_name()).unwrap(),
+        )
+        .replace(
+            "__HOURS24__",
+            &platform::hours24().map_or("undefined".into(), |on| on.to_string()),
         )
 }
 
@@ -274,6 +301,9 @@ fn main() {
         log::info!("already running; brought its window forward");
         return;
     };
+    platform::check_super_resolution();
+    #[cfg(target_os = "linux")]
+    platform::check_web_sandbox();
     #[cfg(target_os = "linux")]
     if let Some(port) = args.debug_port {
         // SAFETY: set before the web view starts, which is what reads it.
@@ -301,6 +331,7 @@ fn main() {
         subtitles,
         downloads: data_dir.join("downloads.json"),
         download_folder,
+        upscaling_hook: data_dir.join("upscaling.glsl"),
     });
     shell::run(App {
         args,
@@ -328,15 +359,28 @@ fn mpv_config_dir(config_dir: &Path) -> PathBuf {
 }
 
 /// `emit` is called on mpv's event thread.
+static VIDEO_ASPECT: Mutex<Option<f64>> = Mutex::new(None);
+
+#[cfg(not(target_os = "linux"))]
+pub fn video_aspect() -> Option<f64> {
+    VIDEO_ASPECT.lock().ok().and_then(|aspect| *aspect)
+}
+
 pub fn start_player(
     video: &platform::VideoSurface,
-    mpv_dir: &Path,
+    paths: &Paths,
     emit: impl Fn(Outbound) + Send + Sync + 'static,
 ) -> Player {
+    let mpv_dir = &paths.mpv;
     let mut defaults: Vec<(&str, String)> = vec![
         ("config-dir", mpv_dir.to_string_lossy().into_owned()),
         ("config", "yes".into()),
         ("audio-client-name", "AIOStreams".into()),
+        // `%23%` quotes the next 23 characters, whose commas would split the option.
+        (
+            "stream-lavf-o",
+            "reconnect=1,reconnect_on_http_error=%23%408,429,500,502,503,504,reconnect_delay_max=15".into(),
+        ),
     ];
     defaults.extend(platform::mpv_options(video));
     let defaults: Vec<(&str, &str)> = defaults.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -385,14 +429,28 @@ pub fn start_player(
             platform::update_hdr(gamma, primaries);
             return;
         }
+        if let Outbound::VideoAspect { aspect } = message {
+            if let Ok(mut shown) = VIDEO_ASPECT.lock() {
+                *shown = aspect;
+            }
+            return;
+        }
         now_playing::observe(&message);
         emit(message)
     };
     let sized = std::fs::read_to_string(mpv_dir.join("mpv.conf"))
         .is_ok_and(|c| c.contains("demuxer-max-bytes"));
     let auto_cache = (!sized).then(|| playback::auto_cache(platform::total_memory()));
-    Player::start(library, &defaults, &required, auto_cache, Arc::new(emit))
-        .unwrap_or_else(|e| platform::fatal(&format!("mpv failed to start: {e}")))
+    Player::start(
+        library,
+        &defaults,
+        &required,
+        auto_cache,
+        paths.upscaling_hook.clone(),
+        platform::display_probe(video),
+        Arc::new(emit),
+    )
+    .unwrap_or_else(|e| platform::fatal(&format!("mpv failed to start: {e}")))
 }
 
 /// `emit` is called on the player's own threads.
@@ -413,6 +471,7 @@ pub fn start_downloads(paths: &Paths, emit: impl Fn(Outbound) + Send + 'static) 
 
 const SUBTITLE_TYPES: &[&str] = &["srt", "vtt", "ass", "ssa", "sub", "sup"];
 const MAX_SUBTITLE_BYTES: usize = 10 << 20;
+const MAX_PAGE_TEXT: usize = 4000;
 
 /// The page never names a path for mpv to open, so the app writes the file itself.
 fn save_subtitle(dir: &Path, name: &str, data: &str) -> Result<PathBuf, String> {
@@ -504,6 +563,12 @@ pub fn handle(
                 p.stop();
             }
         }
+        Inbound::PlayerUnqueue { external: true } => external.unqueue(),
+        Inbound::PlayerUnqueue { external: false } => {
+            if let Some(p) = player.as_ref() {
+                p.unqueue();
+            }
+        }
         Inbound::PlayerSet {
             change,
             external: to_external,
@@ -530,15 +595,16 @@ pub fn handle(
             url,
             title,
             language,
+            replace,
             external: to_external,
         } => {
             let local = |path: &str| downloads.is_local(path);
             let done = if to_external {
-                Some(external.add_subtitle_url(&url, &title, &language, &local))
+                Some(external.add_subtitle_url(&url, &title, &language, replace, &local))
             } else {
                 player
                     .as_ref()
-                    .map(|p| p.add_subtitle_url(&url, &title, &language, &local))
+                    .map(|p| p.add_subtitle_url(&url, &title, &language, replace, &local))
             };
             if let Some(Err(e)) = done {
                 fail(format!("player-subtitle-add: {e}"));
@@ -635,6 +701,16 @@ pub fn handle(
         },
         Inbound::ExternalClose => external.close(),
         Inbound::Fullscreen { value } => send(UserEvent::Fullscreen(value)),
+        Inbound::Pip { value } => send(UserEvent::Pip(value)),
+        Inbound::PlayerFrame { frame } => {
+            if let Some(p) = player.as_ref() {
+                let shown = frame.is_none_or(|frame| frame.subtitles);
+                let _ = p
+                    .mpv()
+                    .set_property_async("sub-visibility", if shown { "yes" } else { "no" });
+            }
+            send(UserEvent::VideoFrame(frame));
+        }
         Inbound::Minimize => send(UserEvent::Minimize),
         Inbound::WindowDrag => send(UserEvent::Drag),
         Inbound::WindowResize { edge } => match edge.as_str() {
@@ -655,6 +731,7 @@ pub fn handle(
                 mpv,
                 ffmpeg,
                 ac3_encoder: player.as_ref().is_some_and(Player::ac3_encoder),
+                super_resolution: platform::super_resolution(),
             });
         }
         Inbound::VideoOutput { output } => {
@@ -689,6 +766,7 @@ pub fn handle(
             );
             emit(Outbound::Diagnostics { text });
         }
+        Inbound::Licenses => emit(Outbound::Licenses(licenses::read(&licence_dirs()))),
         Inbound::UpdateCheck { channel } => match updater {
             Some(updater) => updater.send(Command::Check(channel)),
             None => emit(Outbound::UpdateState {
@@ -729,9 +807,13 @@ pub fn handle(
         Inbound::DownloadConfig { concurrent } => {
             downloads.send(downloads::Command::SetConcurrent(concurrent))
         }
-        Inbound::WebError { message } => {
-            let message: String = message.chars().take(4000).collect();
-            log::error!(target: "web", "{message}");
+        Inbound::WebError { message } => log::error!(target: "web", "{}", page_text(&message)),
+        Inbound::Log { level, message } => {
+            log::log!(target: "web", log::Level::from(level), "{}", page_text(&message))
         }
     }
+}
+
+fn page_text(message: &str) -> String {
+    message.chars().take(MAX_PAGE_TEXT).collect()
 }

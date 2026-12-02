@@ -157,7 +157,7 @@ export async function syncTrackerRecordsToWatchState(
   // Linked trackers belong to the configuration's primary account. Jellyfin
   // personas have separate watch histories and must not inherit that account's
   // tracker records or send their activity into its tracker credentials.
-  if (!isTrackerBridgeEnabled() || scope.persona !== '') {
+  if (!isTrackerBridgeEnabled() || scope.profile !== '') {
     return { imported: 0, skipped: 0 };
   }
 
@@ -478,7 +478,7 @@ export async function reportPlaybackToMergedTracker(
     sessionStartedAt?: number;
   } = {}
 ): Promise<void> {
-  if (!isTrackerBridgeEnabled() || ctx.watch.persona !== '') return;
+  if (!isTrackerBridgeEnabled() || ctx.watch.profile !== '') return;
 
   const userUuid = ctx.uuid;
   const now = Date.now();
@@ -620,7 +620,7 @@ export async function reportRatingToMergedTracker(
   rating: number | null,
   item?: JellyfinItem | null
 ): Promise<void> {
-  if (!isTrackerBridgeEnabled() || ctx.watch.persona !== '') return;
+  if (!isTrackerBridgeEnabled() || ctx.watch.profile !== '') return;
 
   const userUuid = ctx.uuid;
   const now = Date.now();
@@ -721,7 +721,7 @@ export async function reportListChangeToMergedTracker(
   item?: JellyfinItem | null
 ): Promise<void> {
   if (!isTrackerBridgeEnabled()) return;
-  if (ctx.watch.persona !== '') return;
+  if (ctx.watch.profile !== '') return;
   if (ref.kind === 'episode') return;
 
   const userUuid = ctx.uuid;

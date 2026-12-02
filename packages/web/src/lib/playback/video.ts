@@ -1,17 +1,108 @@
 import { t } from '@lingui/core/macro';
 import type React from 'react';
-import { checkSubtitleFile, readSubtitleFile } from '../subtitles/files';
-import { subtitleLine } from '../subtitles/style';
-import { ownTrackLabel } from './controller';
+import { currentHost } from '@/lib/hosts';
+import type { VideoFit } from '@/lib/settings';
+import {
+  embeddedSubtitles,
+  readsOwnSubtitles,
+  type EmbeddedSubtitles,
+} from '@/lib/subtitles/embedded';
+import type { FileSubtitle } from '@/lib/subtitles/file-subtitle';
+import {
+  checkSubtitleFile,
+  readSubtitleFile,
+  READABLE_SUBTITLE_TYPES,
+} from '@/lib/subtitles/files';
+import { subtitleHeight, subtitleLine } from '@/lib/subtitles/style';
+import { videoSurface, type SubtitleLayer } from '@/lib/subtitles/surface';
 import type {
   EngineFactory,
   EngineFile,
   EngineState,
   EngineTrack,
+  ServerSubtitle,
 } from './engine';
-import { isFullscreen, toggleDocumentFullscreen } from './fullscreen';
+import { ownTrackLabel } from './controller';
+import {
+  canFullscreen,
+  isFullscreen,
+  onFullscreenChange,
+  toggleDocumentFullscreen,
+} from './fullscreen';
+import {
+  drawSubtitle,
+  ownLines,
+  ownSubtitleTrack,
+  ownTrackLost,
+} from './page-subtitles';
 
-const SUBTITLE_TYPES = ['srt', 'vtt', 'ass', 'ssa'];
+/** A cue would show `{\an8}`-style tags as text. */
+const cueText = (text: string) => text.replace(/\{\\[^}]*\}/g, '');
+
+/** HLS through a script, for a browser with no player for it, until the next file. */
+async function openHls(
+  el: HTMLVideoElement,
+  file: EngineFile,
+  current: () => boolean,
+  failed: (error: string) => void
+): Promise<{ destroy(): void } | null> {
+  const { default: Hls } = await import('hls.js/light');
+  if (!current()) return null;
+  if (!Hls.isSupported()) {
+    failed(browserCannot());
+    return null;
+  }
+  const hls = new Hls({
+    startPosition: file.source.IsInfiniteStream ? -1 : file.startMs / 1000,
+  });
+  hls.on(Hls.Events.ERROR, (_, data) => {
+    if (data.fatal)
+      failed(
+        t({
+          comment: 'Follows "Playback failed:"',
+          message: 'the stream stopped loading',
+        })
+      );
+  });
+  hls.loadSource(file.url);
+  hls.attachMedia(el);
+  return hls;
+}
+
+/** Null before the video says. */
+function bufferedAhead(el: HTMLVideoElement): number | null {
+  const { buffered, currentTime } = el;
+  for (let i = 0; i < buffered.length; i++)
+    if (buffered.start(i) <= currentTime && currentTime <= buffered.end(i))
+      return (buffered.end(i) - currentTime) * 1000;
+  return buffered.length ? 0 : null;
+}
+
+const browserCannot = () =>
+  t({
+    comment: 'Follows "Playback failed:"',
+    message:
+      'this browser cannot play this version. Nothing is converted on the server, so try another version, an external player or the desktop app.',
+  });
+
+const HLS = 'application/vnd.apple.mpegurl';
+
+const LINK_TYPES = new Map([
+  ['m3u8', HLS],
+  ['m3u', HLS],
+  ['ts', 'video/mp2t'],
+]);
+
+function linkType(url: string): string | undefined {
+  const name = url.split(/[?#]/)[0].split('/').pop() ?? '';
+  return LINK_TYPES.get(name.slice(name.lastIndexOf('.') + 1).toLowerCase());
+}
+
+/** A failed load from another site hides its cause, but a link's type can be asked about. */
+function declinesLink(el: HTMLVideoElement, url: string): boolean {
+  const type = linkType(url);
+  return !!type && !el.canPlayType(type);
+}
 
 interface AudioTrack {
   enabled: boolean;
@@ -37,20 +128,48 @@ interface FileTrack {
   text: string;
 }
 
+function trackElement(
+  video: HTMLVideoElement,
+  subtitle: ServerSubtitle
+): HTMLTrackElement {
+  const track = document.createElement('track');
+  track.kind = 'subtitles';
+  track.src = subtitle.url;
+  track.label = subtitle.label;
+  if (subtitle.lang) track.srclang = subtitle.lang;
+  video.append(track);
+  return track;
+}
+
 /**
- * The page's own `<video>`. The server's subtitles are `<track>`s, and files
- * the user adds are text tracks after them.
+ * The page's own `<video>`. Styled scripts and a file's own pictures draw in
+ * layers over it; text shows as its text tracks.
  */
 export function videoEngine(
   video: React.RefObject<HTMLVideoElement | null>
 ): EngineFactory {
   return (emit) => {
     let file: EngineFile | null = null;
+    let subtitles: ServerSubtitle[] = [];
     let elements: HTMLTrackElement[] = [];
     let files: FileTrack[] = [];
     let delayMs = 0;
+    let height = subtitleHeight();
+    let fit: VideoFit | undefined;
     let line = subtitleLine();
+    let layer: SubtitleLayer | null = null;
+    let assFailed = false;
+    let embedded: EmbeddedSubtitles | null = null;
+    let ownTracks: FileSubtitle[] = [];
+    // The one shown as text goes through this track; a video's text tracks can't be removed.
+    let ownText: { el: HTMLVideoElement; track: TextTrack } | null = null;
+    let stopOwnText = () => {};
     let detach = () => {};
+    let hls: { destroy(): void } | null = null;
+    const dropHls = () => {
+      hls?.destroy();
+      hls = null;
+    };
     // A text track's cues load late, so each one remembers the shift it has.
     const shifted = new WeakMap<TextTrack, number>();
     // Browsers disagree on where a cue the file leaves unplaced goes.
@@ -59,6 +178,7 @@ export function videoEngine(
     const textTracks = () => [
       ...elements.map((e) => e.track),
       ...files.map((f) => f.track),
+      ...(ownText ? [ownText.track] : []),
     ];
     const shiftCues = () => {
       for (const track of textTracks()) {
@@ -73,17 +193,58 @@ export function videoEngine(
         shifted.set(track, delayMs);
       }
     };
+    const placeCue = (vtt: VTTCue) => {
+      if (vtt.line !== 'auto' && !placed.has(vtt)) return;
+      placed.add(vtt);
+      vtt.snapToLines = false;
+      vtt.line = line;
+      vtt.lineAlign = 'end';
+    };
     const placeCues = () => {
-      for (const track of textTracks()) {
-        for (const cue of Array.from(track.cues ?? [])) {
-          const vtt = cue as VTTCue;
-          if (vtt.line !== 'auto' && !placed.has(vtt)) continue;
-          placed.add(vtt);
-          vtt.snapToLines = false;
-          vtt.line = line;
-          vtt.lineAlign = 'end';
-        }
-      }
+      for (const track of textTracks())
+        for (const cue of Array.from(track.cues ?? [])) placeCue(cue as VTTCue);
+    };
+    const hideOwnText = () => {
+      stopOwnText();
+      stopOwnText = () => {};
+      const track = ownText?.track;
+      if (!track) return;
+      // A disabled track has no cues to remove.
+      track.mode = 'hidden';
+      for (const cue of Array.from(track.cues ?? [])) track.removeCue(cue);
+      track.mode = 'disabled';
+      shifted.delete(track);
+    };
+    const showOwnText = (
+      el: HTMLVideoElement,
+      reading: EmbeddedSubtitles,
+      number: number
+    ) => {
+      if (ownText?.el !== el)
+        ownText = { el, track: el.addTextTrack('subtitles') };
+      const { track } = ownText;
+      const stop = reading.read(number, {
+        events(events) {
+          const by = (shifted.get(track) ?? 0) / 1000;
+          for (const event of events) {
+            const text = cueText(event.text);
+            if (!text) continue;
+            const cue = new VTTCue(
+              event.startMs / 1000 + by,
+              event.endMs / 1000 + by,
+              text
+            );
+            track.addCue(cue);
+            placeCue(cue);
+          }
+          shiftCues();
+        },
+        lost: ownTrackLost,
+      });
+      if (!stop) return false;
+      stopOwnText = stop;
+      track.mode = 'showing';
+      return true;
     };
     const listTracks = () => {
       const audio = video.current && audioTracksOf(video.current);
@@ -96,6 +257,7 @@ export function videoEngine(
           lang: t.language,
           title: t.label,
         })),
+        ...ownTracks.map(ownSubtitleTrack),
         ...files.map(({ id, label }) => ({
           id,
           type: 'subtitle' as const,
@@ -107,9 +269,44 @@ export function videoEngine(
       const on = audioTracks.findIndex((t) => t.enabled);
       set({ audio: on < 0 ? null : String(on) });
     };
+    const onTrackLoad = () => {
+      placeCues();
+      shiftCues();
+    };
     const setSubtitle = (id: string | null) => {
+      const at = subtitles.findIndex((s) => s.id === id);
+      layer?.destroy();
+      layer = null;
+      hideOwnText();
+      const el = video.current;
+      const picked = drawSubtitle(
+        id,
+        { own: ownTracks, embedded, server: subtitles },
+        el && videoSurface(el),
+        { delayMs, height },
+        {
+          assFailed,
+          onAssFail() {
+            assFailed = true;
+            setSubtitle(id);
+          },
+        }
+      );
+      layer = picked.layer;
+      const own = picked.own;
+      if (!picked.drawn && el && own && embedded && own.kind !== 'pgs')
+        showOwnText(el, embedded, own.number);
+      const shown = layer ? undefined : elements[at];
+      if (shown && shown.readyState >= HTMLTrackElement.LOADED) {
+        const fresh = shown.cloneNode() as HTMLTrackElement;
+        fresh.addEventListener('load', onTrackLoad);
+        shown.removeEventListener('load', onTrackLoad);
+        shown.replaceWith(fresh);
+        elements[at] = fresh;
+      }
       elements.forEach((e, i) => {
-        e.track.mode = file?.subtitles[i]?.id === id ? 'showing' : 'disabled';
+        e.track.mode =
+          !layer && subtitles[i]?.id === id ? 'showing' : 'disabled';
       });
       for (const f of files)
         f.track.mode = f.id === id ? 'showing' : 'disabled';
@@ -120,6 +317,12 @@ export function videoEngine(
     const removeElements = () => {
       for (const e of elements) e.remove();
       elements = [];
+      layer?.destroy();
+      layer = null;
+      hideOwnText();
+      embedded?.close();
+      embedded = null;
+      ownTracks = [];
     };
 
     return {
@@ -127,59 +330,89 @@ export function videoEngine(
         const el = video.current;
         if (!el) return;
         detach();
+        dropHls();
         removeElements();
         file = next;
+        subtitles = next.subtitles;
         delayMs = next.subtitleDelayMs;
-        elements = next.subtitles.map((s) => {
-          const track = document.createElement('track');
-          track.kind = 'subtitles';
-          track.src = s.url;
-          track.label = s.label;
-          if (s.lang) track.srclang = s.lang;
-          el.append(track);
-          return track;
-        });
+        elements = subtitles.map((s) => trackElement(el, s));
         if (next.volume) {
           el.volume = Math.min(1, next.volume.volume);
           el.muted = next.volume.muted;
         }
-        const buffered = () =>
-          Array.from({ length: el.buffered.length }, (_, i) => ({
-            startMs: el.buffered.start(i) * 1000,
-            endMs: el.buffered.end(i) * 1000,
+        if (readsOwnSubtitles(next.source)) {
+          const opened = embeddedSubtitles(
+            next.url,
+            next.headers,
+            currentHost().fetchFile
+          );
+          embedded = opened;
+          void opened.subtitles.then((found) => {
+            if (embedded !== opened) return;
+            ownTracks = found;
+            if (ownTracks.length) listTracks();
+          });
+        }
+        const loaded = () => {
+          const reading = embedded;
+          if (!reading) return emit({ type: 'loaded' });
+          void reading.listed().then(() => {
+            if (embedded === reading) emit({ type: 'loaded' });
+          });
+        };
+        // Each read is a new snapshot, whose ranges may have merged since the last.
+        const buffered = () => {
+          const ranges = el.buffered;
+          return Array.from({ length: ranges.length }, (_, i) => ({
+            startMs: ranges.start(i) * 1000,
+            endMs: ranges.end(i) * 1000,
           }));
+        };
         const handlers: Record<string, () => void> = {
           loadedmetadata: () => {
             if (next.startMs) el.currentTime = next.startMs / 1000;
             set({ durationMs: el.duration * 1000 || 0 });
             listTracks();
-            emit({ type: 'loaded' });
+            loaded();
           },
           durationchange: () => set({ durationMs: el.duration * 1000 || 0 }),
-          playing: () => set({ started: true, paused: false, waiting: false }),
+          playing: () => {
+            embedded?.setPlaying(true);
+            set({ started: true, paused: false, waiting: false });
+          },
           pause: () => set({ paused: true }),
           play: () => set({ paused: false }),
           waiting: () => set({ waiting: true }),
           canplay: () => set({ waiting: false }),
-          timeupdate: () =>
+          timeupdate: () => {
+            embedded?.setPosition(el.currentTime * 1000, bufferedAhead(el));
             emit({
               type: 'position',
               positionMs: el.currentTime * 1000,
               buffered: buffered(),
-            }),
+            });
+          },
           progress: () => emit({ type: 'position', buffered: buffered() }),
           volumechange: () => set({ volume: el.volume, muted: el.muted }),
           ratechange: () => set({ rate: el.playbackRate }),
           ended: () => emit({ type: 'ended' }),
-          error: () =>
+          error: () => {
+            // A file the browser can't read may still play as the server converts it.
+            if (
+              !next.source.IsInfiniteStream &&
+              el.error?.code !== MediaError.MEDIA_ERR_NETWORK
+            )
+              return emit({
+                type: 'unplayable',
+                reason: browserCannot(),
+                positionMs: el.currentTime ? el.currentTime * 1000 : undefined,
+              });
             emit({
               type: 'failed',
-              error: t({
-                comment: 'Follows "Playback failed:"',
-                message:
-                  'this browser cannot play this version. Nothing is converted on the server, so try another version, an external player or the desktop app.',
-              }),
-            }),
+              error: browserCannot(),
+              unsupported: declinesLink(el, next.url),
+            });
+          },
         };
         for (const [event, handler] of Object.entries(handlers))
           el.addEventListener(event, handler);
@@ -187,31 +420,41 @@ export function videoEngine(
         const audioEvents = ['addtrack', 'removetrack', 'change'];
         for (const event of audioEvents)
           audio?.addEventListener(event, listTracks);
-        const onTrackLoad = () => {
-          placeCues();
-          shiftCues();
-        };
         for (const e of elements) e.addEventListener('load', onTrackLoad);
         const onFullscreen = () => set({ fullscreen: isFullscreen() });
-        document.addEventListener('fullscreenchange', onFullscreen);
+        const stopFullscreen = onFullscreenChange(onFullscreen);
         detach = () => {
           for (const [event, handler] of Object.entries(handlers))
             el.removeEventListener(event, handler);
           for (const event of audioEvents)
             audio?.removeEventListener(event, listTracks);
           for (const e of elements) e.removeEventListener('load', onTrackLoad);
-          document.removeEventListener('fullscreenchange', onFullscreen);
+          stopFullscreen();
         };
         onFullscreen();
         el.autoplay = !next.paused;
         if (next.paused) set({ paused: true });
-        el.src = next.url;
+        if (linkType(next.url) === HLS && !el.canPlayType(HLS))
+          void openHls(
+            el,
+            next,
+            () => file === next,
+            // One that never loaded, as from a site without CORS, is the link's fault.
+            (error) =>
+              emit({ type: 'failed', error, unsupported: !el.readyState })
+          ).then((opened) => {
+            if (file === next) hls = opened;
+            else opened?.destroy();
+          });
+        else el.src = next.url;
       },
       // Browsers keep a closed player in their media controls until its video drops the stream.
       close() {
         detach();
         detach = () => {};
+        dropHls();
         removeElements();
+        file = null;
         const el = video.current;
         if (!el) return;
         el.pause();
@@ -243,20 +486,45 @@ export function videoEngine(
         set({ audio: id });
       },
       setSubtitle,
+      setSubtitles(next) {
+        const el = video.current;
+        if (!file || !el) return;
+        for (const s of next.slice(subtitles.length)) {
+          const track = trackElement(el, s);
+          track.addEventListener('load', onTrackLoad);
+          elements.push(track);
+        }
+        subtitles = next;
+      },
       setSubtitleDelay(ms) {
         delayMs = ms;
         shiftCues();
+        layer?.setDelay(ms);
       },
-      setStyle({ subtitleStyle, lift }) {
-        line = subtitleLine(subtitleStyle, lift);
+      setStyle({ subtitleStyle, fit: nextFit, height: next }) {
+        height = next;
+        line = subtitleLine(subtitleStyle, next);
         placeCues();
+        layer?.setHeight(next);
+        if (nextFit !== fit) layer?.place();
+        fit = nextFit;
       },
-      toggleFullscreen: toggleDocumentFullscreen,
+      toggleFullscreen: canFullscreen() ? toggleDocumentFullscreen : undefined,
+      ...(document.pictureInPictureEnabled && {
+        togglePictureInPicture() {
+          const el = video.current;
+          if (!el) return;
+          if (document.pictureInPictureElement === el)
+            void document.exitPictureInPicture().catch(() => {});
+          else void el.requestPictureInPicture().catch(() => {});
+        },
+      }),
       ownText: (id) => files.find((f) => f.id === id)?.text ?? null,
+      ...ownLines(() => embedded),
       subtitleFiles: {
-        types: SUBTITLE_TYPES,
+        types: READABLE_SUBTITLE_TYPES,
         add: async (added) => {
-          checkSubtitleFile(added, SUBTITLE_TYPES);
+          checkSubtitleFile(added, READABLE_SUBTITLE_TYPES);
           const { text, cues } = await readSubtitleFile(added);
           const el = video.current;
           if (!el) return;

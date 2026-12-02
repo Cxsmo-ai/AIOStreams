@@ -27,7 +27,6 @@ COPY packages/core/package*.json ./packages/core/
 COPY packages/frontend/package*.json ./packages/frontend/
 COPY packages/ui/package*.json ./packages/ui/
 COPY packages/web/package*.json ./packages/web/
-COPY packages/seanime-extensions/package*.json ./packages/seanime-extensions/
 COPY packages/crypto/package*.json ./packages/crypto/
 COPY pnpm-workspace.yaml ./pnpm-workspace.yaml
 COPY pnpm-lock.yaml ./pnpm-lock.yaml
@@ -44,7 +43,6 @@ COPY packages/core ./packages/core
 COPY packages/frontend ./packages/frontend
 COPY packages/ui ./packages/ui
 COPY packages/web ./packages/web
-COPY packages/seanime-extensions ./packages/seanime-extensions
 COPY packages/crypto ./packages/crypto
 COPY scripts ./scripts
 COPY resources ./resources
@@ -69,7 +67,6 @@ RUN rm -rf packages/server/node_modules
 RUN rm -rf packages/frontend/node_modules
 RUN rm -rf packages/ui/node_modules
 RUN rm -rf packages/web/node_modules
-RUN rm -rf packages/seanime-extensions/node_modules
 
 RUN pnpm install --prod --frozen-lockfile
 
@@ -95,7 +92,6 @@ COPY --from=builder /build/packages/frontend/dist ./packages/frontend/dist
 COPY --from=builder /build/packages/web/dist ./packages/web/dist
 COPY --from=builder /build/packages/server/dist ./packages/server/dist
 COPY --from=builder /build/packages/server/src/static ./packages/server/dist/static
-COPY --from=builder /build/packages/seanime-extensions/dist ./packages/seanime-extensions/dist
 
 COPY --from=builder /build/resources ./resources
 COPY --from=builder /build/scripts ./scripts
@@ -104,6 +100,15 @@ COPY --from=builder /build/node_modules ./node_modules
 COPY --from=builder /build/packages/core/node_modules ./packages/core/node_modules
 COPY --from=builder /build/packages/server/node_modules ./packages/server/node_modules
 
+
+# Static, so it runs in the distroless image; cross-compiled, not emulated.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS impersonate
+ARG TARGETOS
+ARG TARGETARCH
+ARG IMPERSONATE_VERSION=v0.1.1
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+  go install -trimpath -ldflags="-s -w" github.com/AIOStreams/impersonate/cmd/impersonate@${IMPERSONATE_VERSION} \
+  && cp "$(find /go/bin -name impersonate -type f | head -n 1)" /impersonate
 
 FROM debian:12-slim AS mimalloc
 RUN apt-get update \
@@ -144,11 +149,12 @@ LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 
 WORKDIR /app
 
-COPY --from=busybox:1.36.0-uclibc /bin/wget /bin/wget
-COPY --from=busybox:1.36.0-uclibc /bin/sh /bin/sh
+COPY --from=busybox:1.37.0-uclibc /bin/wget /bin/wget
+COPY --from=busybox:1.37.0-uclibc /bin/sh /bin/sh
 COPY --from=mimalloc /usr/local/lib/libmimalloc.so.2 /usr/local/lib/libmimalloc.so.2
 ENV LD_PRELOAD=/usr/local/lib/libmimalloc.so.2
 COPY --from=ffprobe /src/ffprobe /usr/local/bin/ffprobe
+COPY --from=impersonate /impersonate /usr/local/bin/impersonate
 ENV NODE_OPTIONS="--max-semi-space-size=8 --expose-gc"
 COPY --from=runtime /runtime /app
 

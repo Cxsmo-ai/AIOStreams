@@ -30,7 +30,7 @@ import {
   sentNzbHash,
   parseFileNames,
 } from '../../debrid/index.js';
-import { ParsedResult } from '@viren070/parse-torrent-title';
+import { ParsedResult } from '@aiostreams/release-parser';
 import { parseTorrentTitleCached } from '../../parser/title.js';
 import {
   preprocessTitle,
@@ -459,7 +459,7 @@ async function processTorrentsForDebridService(
     if (file) {
       const parsedMediaInfo = mergeParsedMediaInfos(
         torrent.parsedMediaInfo,
-        parseMediaInfo(file.mediaInfo)
+        parseMediaInfo(file.mediaInfo, file.mediaInfoSource)
       );
 
       results.push({
@@ -833,7 +833,7 @@ async function processNZBsForDebridService(
         file,
         parsedMediaInfo: mergeParsedMediaInfos(
           nzb.parsedMediaInfo,
-          parseMediaInfo(file.mediaInfo)
+          parseMediaInfo(file.mediaInfo, file.mediaInfoSource)
         ),
         service: {
           id: service.id,

@@ -8,6 +8,7 @@ import {
   andThen,
   config as appConfig,
   createLogger,
+  isSeparate,
   PARTY_LIMITS,
   PARTY_PROTOCOL,
   sharedBackend,
@@ -30,8 +31,8 @@ import {
 } from '@aiostreams/core';
 import { isTrustedIp } from '../middlewares/ip.js';
 import { userForToken, type TokenUser } from '../routes/jellyfin/context.js';
-import { accountName } from '../routes/jellyfin/users.js';
-import { AddressBook, Bucket } from './limits.js';
+import { profileName } from '../routes/jellyfin/users.js';
+import { AddressBook, Bucket, withinQueue } from './limits.js';
 import { parseMessage } from './messages.js';
 import { ticketExpiry, ticketFor } from './ticket.js';
 import { relayMode } from './mode.js';
@@ -608,12 +609,10 @@ function homeOf(user: TokenUser | null, code: string | undefined): Home | null {
   return {
     uuid: user.uuid,
     userId: user.userId,
-    hidden: !!user.persona?.hidden,
+    hidden: isSeparate(user.profile),
     code,
-    host: user.persona?.name ?? accountName(user.userData),
-    avatar: user.persona
-      ? user.persona.avatar
-      : user.userData.jellyfin?.primary?.avatar,
+    host: profileName(user.userData, user.profile),
+    avatar: user.profile.avatar,
   };
 }
 
@@ -680,9 +679,11 @@ async function join(
     const held = seatKey
       ? [...found.seats.values()].find((s) => s.key === seatKey)
       : undefined;
+    // A resume's ticket shows it was in this party already.
+    const member =
+      m.t === 'resume' && ticketExpiry(m.party, m.ticket) === found.expiresAt;
     if (!held) {
-      // A resume's ticket shows it was in the party already.
-      const barred = await barredFrom(found, conn, m.token, m.t === 'resume');
+      const barred = await barredFrom(found, conn, m.token, member);
       if (barred) return refuse(conn, barred);
     }
     const chat = chatOf(entries);
@@ -708,7 +709,7 @@ async function join(
             { chat }
           );
         }
-        const barred = barredIn(party, conn, m.t === 'resume');
+        const barred = barredIn(party, conn, member);
         if (barred) return barred;
         if (party.seats.size >= PARTY_LIMITS.members) return 'full';
         return changing(
@@ -865,7 +866,12 @@ function inParty(conn: Conn, m: PartyClientMessage): void {
         if (party.lock.control && seat.id !== party.host && by)
           return 'control';
         party.lastActivity = Date.now();
-        changing(party, tx, () => party.group.handle(seat.id, m.request), {
+        const request = withinQueue(
+          m.request,
+          party.group.queue.size,
+          PARTY_LIMITS.queue
+        );
+        changing(party, tx, () => party.group.handle(seat.id, request), {
           by,
         });
       });
@@ -1104,7 +1110,7 @@ export async function listedParties(user: TokenUser): Promise<PartyListing[]> {
     const home = party?.home;
     if (!party || !home) continue;
     const visible =
-      home.hidden || user.persona?.hidden
+      home.hidden || isSeparate(user.profile)
         ? home.userId === user.userId
         : instance || home.uuid === user.uuid;
     if (!visible || party.lock.joins) continue;

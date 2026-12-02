@@ -43,27 +43,29 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter "@aiostreams/web..."
       - run: pnpm -F @aiostreams/web build:standalone
+        env:
+          APTABASE_APP_KEY: ${{ vars.APTABASE_APP_KEY }}
+          APTABASE_HOST: ${{ vars.APTABASE_HOST }}
       - uses: actions/upload-artifact@v7
         with:
           name: web
           path: packages/web/dist-standalone
           retention-days: 1
 
-  # The Rust crates' licences, a page per target, made once for every build;
-  # cargo-about fails on a licence that about.toml does not accept.
+  # The Rust crates' licences, a page and a list for the app per target, made once for
+  # every build; cargo-about fails on a licence that about.toml does not accept.
   licences:
-    if: inputs.platforms != 'linux'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      # Scanning every crate's files takes minutes, and the pages change only with
+      # Scanning every crate's files takes minutes, and the files change only with
       # the crates, the config or the template.
       - id: cache
         uses: actions/cache@v6
         with:
           path: packages/desktop/licences
-          key: licences-${{ inputs.platforms }}-${{ env.CARGO_ABOUT_VERSION }}-${{ hashFiles('packages/desktop/Cargo.lock', 'packages/desktop/about.toml', 'packages/desktop/about.hbs') }}
+          key: licences-json-${{ inputs.platforms }}-${{ env.CARGO_ABOUT_VERSION }}-${{ hashFiles('packages/desktop/Cargo.lock', 'packages/desktop/about.toml', 'packages/desktop/about.hbs') }}
       # Only Cargo's downloads: cargo-about reads the crates, it builds nothing.
       - if: steps.cache.outputs.cache-hit != 'true'
         uses: Swatinem/rust-cache@v2
@@ -86,10 +88,15 @@ jobs:
           if [ "$PLATFORMS" = all ] || [ "$PLATFORMS" = macos ]; then
             targets+=(aarch64-apple-darwin x86_64-apple-darwin)
           fi
+          if [ "$PLATFORMS" = all ] || [ "$PLATFORMS" = linux ]; then
+            targets+=(x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu)
+          fi
           mkdir -p licences
           for target in "${targets[@]}"; do
             cargo about generate --config about.toml --target "$target" \
               about.hbs -o "licences/$target.html"
+            cargo about generate --config about.toml --target "$target" \
+              --format json -o "licences/$target.json"
           done
       - uses: actions/upload-artifact@v7
         with:
@@ -189,12 +196,13 @@ jobs:
         run: |
           $stage = New-Item -ItemType Directory -Force stage
           Copy-Item packages/desktop/target/release/aiostreams-desktop.exe $stage
-          Copy-Item packages/desktop/vendor/${{ matrix.mpv }}/libmpv-2.dll $stage
-          Copy-Item packages/desktop/vendor/${{ matrix.mpv }}/av*.dll, packages/desktop/vendor/${{ matrix.mpv }}/*-COPYING* $stage
+          Copy-Item packages/desktop/vendor/${{ matrix.mpv }}/*.dll $stage
+          Copy-Item packages/desktop/vendor/${{ matrix.mpv }}/licenses "$stage/licenses" -Recurse
           Copy-Item packages/desktop/vendor/${{ matrix.mpv }}/vulkan "$stage/vulkan" -Recurse
           Copy-Item packages/desktop/THIRD-PARTY.md $stage
           Copy-Item packages/web/dist-standalone "$stage/web" -Recurse
           Copy-Item packages/desktop/licences/${{ matrix.target }}.html "$stage/third-party-licenses.html"
+          Copy-Item packages/desktop/licences/${{ matrix.target }}.json "$stage/third-party-licenses.json"
 
       - name: Pack
         run: |
@@ -267,13 +275,6 @@ jobs:
           name: licences
           path: packages/desktop/licences
 
-      # MPVKit's libmpv carries Swift built by Xcode 26, whose runtime libraries the link needs.
-      - name: Use Xcode 26
-        run: |
-          xcode=$(ls -d /Applications/Xcode_26*.app | grep -iv beta | sort -V | tail -1)
-          sudo xcode-select -s "$xcode"
-          xcodebuild -version
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
@@ -291,6 +292,7 @@ jobs:
           grep -q "^version = \"$VERSION\"" Cargo.toml
           cargo build --release
           cp licences/${{ matrix.target }}.html target/third-party-licenses.html
+          cp licences/${{ matrix.target }}.json target/third-party-licenses.json
 
       - name: Assemble the app bundle
         run: ./packages/desktop/scripts/make-app-macos.sh "$VERSION" stage
@@ -366,9 +368,9 @@ jobs:
         if: ${{ inputs.release != '' }}
         run: gh release upload "${{ inputs.release }}" "releases/aiostreams-desktop-$CHANNEL.pkg" "releases/aiostreams-desktop-$CHANNEL.zip" --clobber
 
-  linux:
-    name: Linux ${{ matrix.arch }}
-    needs: [web, feed]
+  flatpak:
+    name: Linux Flatpak ${{ matrix.arch }}
+    needs: [web, feed, licences]
     if: inputs.platforms == 'all' || inputs.platforms == 'linux'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -394,8 +396,15 @@ jobs:
           name: web
           path: packages/web/dist-standalone
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: licences
+          path: packages/desktop/licences
+
       - name: Install Flatpak
         run: |
+          # Ubuntu 24.04's Flatpak predates --device=input.
+          sudo add-apt-repository -y -n ppa:flatpak/stable
           sudo apt-get update
           # Recommends would add ffmpeg and a media stack the build never uses.
           sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils python3-aiohttp python3-tomlkit
@@ -437,3 +446,203 @@ jobs:
       - name: Attach to the release
         if: ${{ inputs.release != '' }}
         run: gh release upload "${{ inputs.release }}" "releases/aiostreams-desktop-$CHANNEL.flatpak" --clobber
+
+  # Everything the app loads bundled into one file, which updates itself through Velopack.
+  appimage:
+    name: Linux AppImage ${{ matrix.arch }}
+    needs: [web, feed, licences]
+    if: inputs.platforms == 'all' || inputs.platforms == 'linux'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            libs: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            libs: aarch64
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      FEED: ${{ inputs.channel == 'nightly' && 'desktop-nightly' || 'desktop' }}
+      CHANNEL: linux-${{ matrix.arch }}${{ inputs.channel == 'nightly' && '-nightly' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: packages/web/dist-standalone
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: licences
+          path: packages/desktop/licences
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Fetch libmpv
+        run: ./packages/desktop/scripts/fetch-libs-linux.sh ${{ matrix.libs }}
+
+      - name: Build the AppImage folder
+        run: |
+          perl -0pi -e 's/^version = "[^"]*"/version = "$ENV{VERSION}"/m' packages/desktop/Cargo.toml
+          grep -q "^version = \"$VERSION\"" packages/desktop/Cargo.toml
+          docker run --rm -v "$PWD:/src" ghcr.io/pkgforge-dev/archlinux:latest \
+            /src/packages/desktop/scripts/make-appdir.sh /src/stage/AIOStreams.AppDir
+
+      - name: Pack
+        run: |
+          dotnet tool install -g vpk --version "$VPK_VERSION"
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          feed="https://github.com/${{ github.repository }}/releases/download/$FEED/"
+          # The last release, for a delta; the first build of a channel has none.
+          vpk download http --url "$feed" --channel "$CHANNEL" -o releases \
+            || echo 'No earlier release to build a delta from'
+          vpk pack --packId aiostreams-desktop --packVersion "$VERSION" \
+            --packDir stage/AIOStreams.AppDir --mainExe aiostreams-desktop --packTitle AIOStreams \
+            --packAuthors AIOStreams --channel "$CHANNEL" --runtime linux-${{ matrix.arch }} \
+            --outputDir releases
+          ls -l releases
+
+      - name: Smoke test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+          ./packages/desktop/scripts/smoke-linux.sh "releases/aiostreams-desktop-$CHANNEL.AppImage"
+
+      - name: Publish to the feed
+        run: |
+          files=()
+          for file in releases/*"$CHANNEL"*; do
+            case "$file" in
+              *.nupkg) [[ "$file" == *"-$VERSION-"* ]] || continue ;;
+            esac
+            files+=("$file")
+          done
+          gh release upload "$FEED" "${files[@]}" --clobber
+          # Only this channel's newest packages stay: an app further behind takes the full one.
+          gh release view "$FEED" --json assets --jq '.assets[].name' |
+            grep -E -- "-${CHANNEL}-(full|delta)\.nupkg$" | while read -r asset; do
+              keep=false
+              for file in "${files[@]}"; do [[ "$(basename "$file")" == "$asset" ]] && keep=true; done
+              $keep || gh release delete-asset "$FEED" "$asset" --yes
+            done
+
+      - name: Attach to the release
+        if: ${{ inputs.release != '' }}
+        run: gh release upload "${{ inputs.release }}" "releases/aiostreams-desktop-$CHANNEL.AppImage" --clobber
+
+  # For Ubuntu 24.04, Debian 13 and later, whose GTK and WebKitGTK it uses.
+  deb:
+    name: Linux .deb ${{ matrix.arch }}
+    needs: [web, feed, licences]
+    if: inputs.platforms == 'all' || inputs.platforms == 'linux'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            libs: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            libs: aarch64
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      FEED: ${{ inputs.channel == 'nightly' && 'desktop-nightly' || 'desktop' }}
+      CHANNEL: linux-${{ matrix.arch }}${{ inputs.channel == 'nightly' && '-nightly' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: packages/web/dist-standalone
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: licences
+          path: packages/desktop/licences
+
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          # libmpv's own libraries too, which dpkg-shlibdeps looks up.
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev dpkg-dev \
+            libva2 libva-drm2 libdrm2 libegl1 libpulse0 libasound2t64 libfontconfig1 xvfb xauth
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/desktop
+
+      - name: Fetch libmpv
+        run: ./packages/desktop/scripts/fetch-libs-linux.sh ${{ matrix.libs }}
+
+      - name: Build the app
+        working-directory: packages/desktop
+        run: |
+          perl -0pi -e 's/^version = "[^"]*"/version = "$ENV{VERSION}"/m' Cargo.toml
+          grep -q "^version = \"$VERSION\"" Cargo.toml
+          cargo build --release
+
+      - name: Pack
+        run: ./packages/desktop/scripts/make-deb.sh "releases/aiostreams-desktop-$CHANNEL.deb"
+
+      - name: Smoke test
+        run: |
+          sudo apt-get install -y "./releases/aiostreams-desktop-$CHANNEL.deb"
+          ./packages/desktop/scripts/smoke-linux.sh aiostreams-desktop
+
+      - name: Publish to the feed
+        run: gh release upload "$FEED" "releases/aiostreams-desktop-$CHANNEL.deb" --clobber
+
+      - name: Attach to the release
+        if: ${{ inputs.release != '' }}
+        run: gh release upload "${{ inputs.release }}" "releases/aiostreams-desktop-$CHANNEL.deb" --clobber
+
+  # Arch's recipe for this release's .debs, as the AUR would hold it.
+  pkgbuild:
+    needs: deb
+    if: inputs.release != '' && (inputs.platforms == 'all' || inputs.platforms == 'linux')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      RELEASE: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: packages/desktop/linux/aur
+          sparse-checkout-cone-mode: false
+
+      - name: Fill in the version and checksums
+        run: |
+          gh release download "$RELEASE" -p 'aiostreams-desktop-linux-*.deb' -D debs
+          x64=$(sha256sum debs/aiostreams-desktop-linux-x64.deb | cut -d' ' -f1)
+          arm64=$(sha256sum debs/aiostreams-desktop-linux-arm64.deb | cut -d' ' -f1)
+          mkdir -p aiostreams-desktop-bin
+          sed -e "s/@VERSION@/$VERSION/" -e "s/@SHA256_X86_64@/$x64/" -e "s/@SHA256_AARCH64@/$arm64/" \
+            packages/desktop/linux/aur/PKGBUILD >aiostreams-desktop-bin/PKGBUILD
+          # makepkg also fetches the x64 .deb by the recipe's own URL and checks its sum.
+          docker run --rm -v "$PWD/aiostreams-desktop-bin:/pkg" archlinux:latest bash -c '
+            set -e
+            pacman -Sy --noconfirm --needed base-devel >/dev/null
+            useradd -m builder && cp /pkg/PKGBUILD /home/builder/ && chown builder /home/builder/PKGBUILD
+            su builder -c "cd && makepkg --verifysource >&2 && makepkg --printsrcinfo" >/pkg/.SRCINFO'
+          cat aiostreams-desktop-bin/PKGBUILD aiostreams-desktop-bin/.SRCINFO
+          tar -czf aiostreams-desktop-bin.tar.gz aiostreams-desktop-bin
+
+      - name: Attach to the release
+        run: gh release upload "$RELEASE" aiostreams-desktop-bin.tar.gz --clobber

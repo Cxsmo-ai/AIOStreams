@@ -1,21 +1,32 @@
 import { t } from '@lingui/core/macro';
-import { storage } from '../storage';
-import type { JellyfinClient } from '../client';
+import { storage } from '@/lib/storage';
+import type { JellyfinClient } from '@/lib/jellyfin/client';
 import type { Chapter } from './chapters';
-import type { SubtitleStyle } from '../settings';
-import type { SubtitleLine } from '../subtitles/cues';
+import type { Live } from '@/lib/live-value';
+import type { SubtitleStyle, VideoFit } from '@/lib/settings';
+import type { SubtitleLine } from '@/lib/subtitles/cues';
+import { subtitleType, type SubtitleFacts } from '@/lib/subtitles/tracks';
+import { tagName } from '@/lib/languages';
 import type { Playhead } from './playhead';
-import type { ThumbnailFeed } from './thumbnails';
-import type { PlannedSkip } from './engine';
-import type { PlaybackPrefs } from '../user-config';
-import type { BaseItemDto, MediaStream, SourceInfo } from '../types';
+import type { Open, ThumbnailFeed } from './thumbnails';
+import type { PlannedSkip, StatsRow, VideoFrame } from './engine';
+import type { PlaybackPrefs } from '@/lib/jellyfin/user-config';
+import type {
+  BaseItemDto,
+  MediaStream,
+  SourceInfo,
+} from '@/lib/jellyfin/types';
 
 export interface Track {
   id: string;
   label: string;
+  /** A smaller line under the label. */
+  detail?: string;
   lang?: string;
   /** One of the file's own, rather than one loaded beside it. */
   file?: boolean;
+  /** A subtitle's title and flags, which its type is read from. */
+  facts?: SubtitleFacts;
 }
 
 export interface PlayerState {
@@ -37,18 +48,41 @@ export interface PlayerState {
   /** Positive shows subtitles later. */
   subtitleDelayMs: number;
   error: string | null;
-  /** The video plays in a small window of its own, with nothing over it. */
-  pictureInPicture?: boolean;
+  reconnecting?: boolean;
   /** The sound goes out undecoded, which a change of speed can't stretch. */
   passthrough?: boolean;
+  /** The server's conversion that plays in place of the file, which reports name. */
+  stream?: { playSessionId: string | null; liveStreamId?: string };
+  /** In the engine's own picture-in-picture window, not on the page. */
+  pictureInPicture?: boolean;
 }
 
 /** What some players add to what a browser's video can do. */
-export type PlayerFeature = 'audio' | 'chapters' | 'stats' | 'headers';
+/** `anyFormat`: opens any container and codec. */
+export type PlayerFeature =
+  | 'audio'
+  | 'chapters'
+  | 'stats'
+  | 'headers'
+  | 'upscaling'
+  | 'anyFormat'
+  | 'pictureInPicture';
 
 /** Engines that list a file's audio tracks let the page's own video switch them. */
-export const browserFeatures: readonly PlayerFeature[] =
-  'audioTracks' in HTMLMediaElement.prototype ? ['audio'] : [];
+export const browserFeatures: readonly PlayerFeature[] = [
+  ...('audioTracks' in HTMLMediaElement.prototype ? ['audio' as const] : []),
+  ...(document.pictureInPictureEnabled ? ['pictureInPicture' as const] : []),
+];
+
+export const webGpuFeatures: readonly PlayerFeature[] = [
+  'audio',
+  'stats',
+  'upscaling',
+  ...(document.pictureInPictureEnabled &&
+  'captureStream' in HTMLCanvasElement.prototype
+    ? ['pictureInPicture' as const]
+    : []),
+];
 
 /** What lining an added subtitle up with the file's own found; `asked` when the user asked for it. */
 export type SyncOutcome = { asked: boolean } & (
@@ -93,19 +127,24 @@ export interface PlayerController {
     status?: SyncStatus;
   };
   /** The subtitle the page draws, for a player that draws none itself. */
-  subtitleText?: string;
+  subtitleText: Live<string | undefined>;
+  /** The share `liftSubtitles` last asked for, which the page's own subtitle slides to. */
+  subtitleLift: Live<number>;
   /** Missing where the player has no pictures for the seek bar. */
   thumbnails?: ThumbnailFeed;
   /** Missing where the page always fills the screen. */
   toggleFullscreen?: () => void;
+  togglePictureInPicture?: () => void;
+  setPictureInPicture?: (open: boolean) => void;
+  setFrame?: (frame: VideoFrame | null) => void;
   /** The file's chapters, where the player reads them. */
   chapters?: Chapter[];
-  /** Playback statistics over the video, as `text` the page draws for a player that draws none. */
+  /** `rows` are the shown page's, for a player that doesn't draw its own. */
   stats?: {
     pages: Track[];
     page: string | null;
     show(page: string | null): void;
-    text?: string;
+    rows: Live<StatsRow[] | undefined>;
   };
   /** Loads a subtitle file from this device; `types` are the extensions it reads. */
   subtitleFiles?: {
@@ -116,24 +155,28 @@ export interface PlayerController {
   external?: string;
   /** Closes a player in its own window. */
   close?: () => void;
-  /** Puts the next episode after this one in the player's own playlist. */
-  queueNext?: (episode: QueuedEpisode) => void;
+  /** Puts what plays next after this in the player's own playlist, in place of what it held. */
+  queueNext?: (next: QueuedItem | null) => void;
   /** Whether the app's sound settings apply, which they do to its own player. */
   sound?: boolean;
   /** Whether the picture follows the page's fit setting. */
   fit?: boolean;
   /** Plays the file again after it failed, from where it stopped or on another engine. */
   retry?: { label: string; run(): void };
+  /** Joins a live source at its edge again, after a pause left it behind. */
+  goLive?: () => void;
   /** Others watch along, so nothing acts on its own, like skipping or speeding up. */
   shared?: boolean;
 }
 
-export interface QueuedEpisode {
+export interface QueuedItem {
   itemId: string;
   source: SourceInfo;
   startMs: number;
   url: string;
   headers?: Record<string, string>;
+  /** The playlist it plays on through. */
+  playlist?: string;
 }
 
 export interface PlayerOptions {
@@ -148,13 +191,24 @@ export interface PlayerOptions {
   subtitleStyle?: SubtitleStyle;
   /** Where an external subtitle is, when not the server's address, as for a download. */
   subtitleUrl?: (stream: MediaStream) => string | null;
+  laterSubtitles?: MediaStream[];
   /** Plays in this player's own window instead. */
   launched?: { id: string; name: string };
   /** The user closed that window. */
   onClosed?: () => void;
-  /** That player moved on to the episode it was given with `queueNext`. */
-  onAdvance?: (episode: QueuedEpisode) => void;
+  /** That player moved on to what it was given with `queueNext`. */
+  onAdvance?: (next: QueuedItem) => void;
+  /** Moves on from a live source that kept failing; false when there is nothing else to play. */
+  onLiveFailed?: () => Promise<boolean>;
   startPaused?: boolean;
+  fit?: VideoFit;
+  /** Kept from the saved volume, which it leaves alone. */
+  muted?: boolean;
+  thumbnails?: boolean;
+  /** The title's chapters, for an engine that reads none from the file. */
+  chapters?: Chapter[];
+  /** Seek bar pictures that need no read of the file, taken over the engine's own. */
+  pictures?: Open | null;
 }
 
 export const VOLUME_KEY = 'aiostreams-web-volume';
@@ -189,6 +243,43 @@ export function trackLabel(stream: MediaStream, n: number): string {
   return (
     stream.DisplayTitle || stream.Title || stream.Language || t`Track ${n}`
   );
+}
+
+interface RowFacts extends SubtitleFacts {
+  lang?: string | null;
+}
+
+export function trackRow(
+  track: RowFacts,
+  kind: 'audio' | 'subtitle',
+  fallback: string
+): Pick<Track, 'label' | 'detail'> {
+  const language = track.lang ? tagName(track.lang) : undefined;
+  const title = track.title?.trim();
+  const own =
+    title &&
+    ![language, track.lang].some(
+      (name) => name?.toLowerCase() === title.toLowerCase()
+    )
+      ? title
+      : undefined;
+  const type = kind === 'subtitle' ? subtitleType(track) : undefined;
+  const typeLabel =
+    type === 'sdh'
+      ? t`SDH`
+      : type === 'forced'
+        ? t`Forced`
+        : type === 'signs'
+          ? t`Signs and songs`
+          : type === 'commentary'
+            ? t`Commentary`
+            : undefined;
+  return {
+    label: [language ?? t`Unknown language`, typeLabel]
+      .filter(Boolean)
+      .join(' · '),
+    detail: own ?? (language ? undefined : fallback),
+  };
 }
 
 /** A track as the player itself lists it. */

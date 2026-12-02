@@ -1,4 +1,4 @@
-import { UserData, isPersonaLockHash } from '../schemas.js';
+import { UserData, isPersonaLockHash, isProfileLockHash } from '../schemas.js';
 import { getDb } from '../db.js';
 import { sql } from '../sql.js';
 import { config as appConfig } from '../../config/index.js';
@@ -65,6 +65,8 @@ interface ConfigKeyEntry {
 const CONFIG_KEY_CACHE_TTL = 24 * 60 * 60;
 
 const configKeyCache = Cache.getInstance<string, string>('config-key', 50000);
+/** Sign-ins with the same password share one check and derivation, which run on the libuv pool. */
+const derivingConfigKeys = new Map<string, Promise<Buffer>>();
 
 let trustedUuidsSource: string | null | undefined;
 let trustedUuidPatterns: RegExp[] = [];
@@ -163,7 +165,7 @@ export class UserRepository {
           tx,
           uuid,
           encryptedPassword,
-          validatedConfig.jellyfin?.personas ?? []
+          validatedConfig.profiles ?? []
         );
       });
       logger.info(`Created a new user with UUID: ${uuid}`);
@@ -293,6 +295,21 @@ export class UserRepository {
       return cached;
     }
 
+    let pending = derivingConfigKeys.get(cacheKey);
+    if (!pending) {
+      pending = this.deriveConfigKey(cacheKey, password, row).finally(() =>
+        derivingConfigKeys.delete(cacheKey)
+      );
+      derivingConfigKeys.set(cacheKey, pending);
+    }
+    return pending;
+  }
+
+  private static async deriveConfigKey(
+    cacheKey: string,
+    password: string,
+    row: UserRow
+  ): Promise<Buffer> {
     const isValid = await verifyHash(password, row.password_hash);
     if (!isValid) {
       await configKeyCache.delete(cacheKey);
@@ -495,7 +512,7 @@ export class UserRepository {
             tx,
             uuid,
             encryptedPassword.data,
-            validatedConfig.jellyfin?.personas ?? []
+            validatedConfig.profiles ?? []
           );
         })
       );
@@ -652,12 +669,9 @@ export class UserRepository {
     salt?: string
   ): Promise<{ encryptedConfig: string; salt: string }> {
     // Every stored config passes here, so a PIN is never kept plain.
-    for (const user of [
-      config.jellyfin?.primary,
-      ...(config.jellyfin?.personas ?? []),
-    ]) {
-      if (user?.lock && !isPersonaLockHash(user.lock))
-        user.lock = await getTextHash(user.lock);
+    for (const profile of config.profiles ?? []) {
+      if (profile.lock && !isProfileLockHash(profile.lock))
+        profile.lock = await getTextHash(profile.lock);
     }
     const { key, salt: saltUsed } = await deriveKey(
       `${password}:${appConfig.bootstrap.secretKey}`,

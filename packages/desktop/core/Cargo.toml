@@ -7,8 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-aiostreams-container = { path = "../../native/container" }
-aiostreams-thumbs = { path = "../../native/thumbs" }
+aiostreams-container = { git = "https://github.com/AIOStreams/media", rev = "bf653d98b829417f3e62163b3a8fca10eeb623ce" }
+aiostreams-thumbs = { git = "https://github.com/AIOStreams/media", rev = "bf653d98b829417f3e62163b3a8fca10eeb623ce" }
+aiostreams-upscale = { git = "https://github.com/AIOStreams/media", rev = "bf653d98b829417f3e62163b3a8fca10eeb623ce" }
 libloading.workspace = true
 log.workspace = true
 serde.workspace = true

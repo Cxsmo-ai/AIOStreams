@@ -106,7 +106,7 @@ async function callFloppy(
     method,
     headers,
     body,
-    rawOptions: { redirect: 'error' },
+    redirect: 'error',
   });
   const data = await readJson(response);
   if (!response.ok)

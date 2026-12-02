@@ -140,7 +140,7 @@ export function registerJellyfinTasks(): void {
       for (const uuid of users) {
         try {
           const { imported, skipped } = await syncTrackerRecordsToWatchState(
-            { uuid, persona: '' },
+            { uuid, profile: '' },
             db
           );
           totalImported += imported;

@@ -6,6 +6,7 @@ import {
   encodeItemId,
   hyphenless,
   isGuidLike,
+  isSeparate,
   msToTicks,
   sessionKeyFor,
   sharedBackend,
@@ -22,6 +23,7 @@ import {
   type SavedGroup,
   type SharedMessage,
 } from '@aiostreams/core';
+import { withinQueue } from '../../party/limits.js';
 import {
   bodyField,
   jf,
@@ -29,7 +31,7 @@ import {
   param,
   type JellyfinRequestContext,
 } from './context.js';
-import { accountName } from './users.js';
+import { profileName } from './users.js';
 import {
   clientKey,
   frame,
@@ -275,7 +277,7 @@ const keyOf = (ctx: JellyfinRequestContext) =>
 function memberOf(ctx: JellyfinRequestContext) {
   return {
     id: keyOf(ctx),
-    name: ctx.persona?.name ?? accountName(ctx.userData),
+    name: profileName(ctx.userData, ctx.profile),
     ping: 0,
     buffering: false,
     ignoreWait: false,
@@ -284,7 +286,7 @@ function memberOf(ctx: JellyfinRequestContext) {
 
 function visibleTo(g: Group, ctx: JellyfinRequestContext): boolean {
   const { home } = g;
-  if (home.hidden || ctx.persona?.hidden) return home.userId === ctx.userId;
+  if (home.hidden || isSeparate(ctx.profile)) return home.userId === ctx.userId;
   return appConfig.party.scope === 'instance' || home.uuid === ctx.uuid;
 }
 
@@ -469,7 +471,7 @@ router.post(
           home: {
             uuid: ctx.uuid,
             userId: ctx.userId,
-            hidden: !!ctx.persona?.hidden,
+            hidden: isSeparate(ctx.profile),
           },
           away: {},
         };
@@ -547,7 +549,8 @@ router.post(
         if (!g.group.member(key)) return false;
         if (request.type === 'Ping' && !g.group.pingMoved(key, request.ping))
           return true;
-        changing(g, tx, () => g.group.handle(key, request));
+        const capped = withinQueue(request, g.group.queue.size, MAX_QUEUE);
+        changing(g, tx, () => g.group.handle(key, capped));
         return true;
       }));
     if (!handled) notice(key, 'NotInGroup');

@@ -48,7 +48,7 @@ async function fetchRemoteSubtitle(
         'Accept-Encoding': 'identity',
         'User-Agent': dependencies.userAgent,
       },
-      rawOptions: { redirect: 'manual' },
+      redirect: 'manual',
     });
     if (response.status < 300 || response.status >= 400) return response;
     const location = response.headers.get('location');
@@ -104,7 +104,7 @@ export async function convertDeepbridSubtitle(
         Referer: 'https://www.deepbrid.com/',
       },
       body: sourceText,
-      rawOptions: { redirect: 'manual' },
+      redirect: 'manual',
     }
   );
   if (converted.status >= 300 && converted.status < 400) {

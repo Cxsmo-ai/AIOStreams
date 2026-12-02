@@ -13,7 +13,7 @@ Requires Node `>=24` and pnpm `>=11` (enforced in root `package.json` engines).
 All commands run from the repo root. The repo is a pnpm workspace with packages under `packages/*`.
 
 - `pnpm install` — install everything (pnpm workspaces).
-- `pnpm build` — build `core` → `server` → `frontend` → `web` → `seanime-extensions` in that order (the order matters; later packages depend on `@aiostreams/core`).
+- `pnpm build` — build `core` → `server` → `frontend` → `web` in that order (the order matters; later packages depend on `@aiostreams/core`).
 - `pnpm dev` — run `core`, `server`, `frontend` and `web` in parallel watch mode.
 - `pnpm start:dev` — `tsx watch` of `packages/server/src/server.ts` with `NODE_ENV=development` (use this when you only need the backend to reload).
 - `pnpm start` — run the built server (`node packages/server/dist/server`). Requires `pnpm build` first.
@@ -36,11 +36,10 @@ The frontend uses rsbuild (not Vite/webpack directly) — `pnpm -F frontend dev`
 - `packages/server` — thin Express 5 app that wires `core` to HTTP. Owns routing, middleware, rate limiting, static asset serving, and the server lifecycle.
 - `packages/frontend` — React 19 SPA (rsbuild + TanStack Router + TanStack Query + Tailwind + Radix). Built output is served by the server from `packages/frontend/dist` at runtime.
 - `packages/ui` — `@aiostreams/ui`, the shared component kit (Tailwind preset, `theme.css`, components, hooks, format helpers). Source-only: no build step, consumed as `@aiostreams/ui/<component>` by `frontend` and `web`, whose Tailwind `content` must include `../ui/src`.
-- `packages/web` — the web app served at every Jellyfin mount's `/web` (rsbuild, own `dist`). The server sends its `index.html` from each mount and serves its hashed assets at `/jellyfin-web/static`. Built for AIOStreams-like Jellyfin servers (direct play only, optional `aiostreams` extension fields), not as a general Jellyfin client. `build:standalone` (`--env-mode standalone`, the `__STANDALONE__` constant) builds a copy that no server hosts and that picks its own server, into `dist-standalone`; the desktop app serves that one, and `packages/smart-tv` packages it.
+- `packages/web` — the web app served at every Jellyfin mount's `/web` (rsbuild, own `dist`). The server sends its `index.html` from each mount and serves its hashed assets at `/jellyfin-web/static`. Built for AIOStreams-like Jellyfin servers (direct play only, optional `aiostreams` extension fields), not as a general Jellyfin client. `build:standalone` (`--env-mode standalone`, the `__STANDALONE__` constant) builds a copy that no server hosts and that picks its own server, into `dist-standalone`; the desktop app serves that one, and `packages/smart-tv` packages it. Pages live in `src/app/<page>/page.tsx` with their own parts in `_components/`, feature UI in `src/features/<name>/`, shared UI in `src/components/` and logic in `src/lib/`; imports across folders use the `@/` alias (bundler resolution, no `.js` extensions).
 - `packages/desktop` — the desktop app (Windows, Linux and macOS): a Cargo workspace, outside the pnpm build, that serves `web`'s standalone build in a transparent web view (WebView2 via tao/wry on Windows, WebKitGTK 6 via GTK 4 on Linux, WKWebView via tao/wry on macOS) over libmpv and exposes a checked JSON bridge to mpv as `window.aiostreamsApp`. See its README.
 - `packages/android` — the Android app: a Gradle project, outside the pnpm build, that serves `web`'s standalone build from its APK in a WebView over libmpv and speaks the desktop app's bridge as `window.aiostreamsApp`. See its README.
-- `packages/smart-tv` — packages `web`'s standalone build (relative asset paths) as an LG webOS `.ipk` and a Samsung Tizen `.wgt`; manifests and icons only, outside the root `pnpm build`. The web app detects the TVs at runtime (`src/lib/hosts/webos.ts`, `tizen/`). See its README.
-- `packages/seanime-extensions` — separate Seanime extension bundles, built independently.
+- `packages/smart-tv` — packages `web`'s standalone build (relative asset paths) as an LG webOS `.ipk` and a Samsung Tizen `.wgt`; manifests and icons only, outside the root `pnpm build`. The web app detects the TVs at runtime (`src/lib/hosts/webos/`, `tizen/`). See its README.
 - `packages/docs` — the docs site (separate build).
 
 ### Request flow

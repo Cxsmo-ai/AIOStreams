@@ -23,6 +23,8 @@ const manifest = async (config?: UserData): Promise<Manifest> => {
   let catalogs: Manifest['catalogs'] = [];
   let resources: Manifest['resources'] = [];
   let addonCatalogs: Manifest['addonCatalogs'] = [];
+  let epgProvider = false;
+  let catchupDays = 0;
   if (config) {
     const aiostreams = new AIOStreams(config, { skipFailedAddons: true });
 
@@ -31,6 +33,8 @@ const manifest = async (config?: UserData): Promise<Manifest> => {
     catalogs = aiostreams.getCatalogs();
     resources = aiostreams.getResources();
     addonCatalogs = aiostreams.getAddonCatalogs();
+    epgProvider = aiostreams.isEpgProvider();
+    catchupDays = aiostreams.catchupDays();
   }
   return {
     name: config?.addonName || appConfig.branding.addonName,
@@ -59,9 +63,12 @@ const manifest = async (config?: UserData): Promise<Manifest> => {
       `https://raw.githubusercontent.com/Viren070/AIOStreams/refs/heads/main/packages/frontend/public/logo${
         appConfig.branding.alternateDesign ? '_alt' : ''
       }.png`,
+    background: config?.addonBackground,
     behaviorHints: {
       configurable: true,
       configurationRequired: config ? false : true,
+      ...(epgProvider && { epgProvider }),
+      ...(catchupDays && { catchupDays }),
     },
     addonCatalogs,
     stremioAddonsConfig:

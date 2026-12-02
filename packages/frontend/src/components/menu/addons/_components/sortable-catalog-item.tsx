@@ -18,6 +18,7 @@ import {
   LuChevronsDown,
   LuMerge,
   LuSettings2,
+  LuTrash2,
 } from 'react-icons/lu';
 import {
   TbSearch,
@@ -30,6 +31,9 @@ import { FaArrowLeftLong, FaArrowRightLong, FaShuffle } from 'react-icons/fa6';
 import { PiStarFill, PiStarBold } from 'react-icons/pi';
 import { toast } from 'sonner';
 import { catalogKey } from './catalog-order';
+import { withoutMergedCatalog } from './merged-catalogs';
+import { useUserData } from '@/context/userData';
+import { AudienceButton } from '../../../shared/audience-modal';
 
 export type CatalogUpdate = (
   catalog: CatalogModification
@@ -74,6 +78,8 @@ interface CatalogItemProps {
   onMove: (id: string, type: string, to: 'top' | 'bottom') => void;
   onToggleEnabled: (id: string, type: string, enabled: boolean) => void;
   onEditMerged: (id: string) => void;
+  audienceSummary?: string;
+  onAudiences?: (catalog: CatalogModification) => void;
 }
 
 // useSortable re-renders all rows on each drag change; the body stays memoised
@@ -112,6 +118,8 @@ const CatalogRow = memo(function CatalogRow({
   onMove,
   onToggleEnabled,
   onEditMerged,
+  audienceSummary,
+  onAudiences,
   attributes,
   listeners,
 }: CatalogItemProps & {
@@ -161,6 +169,7 @@ const CatalogRow = memo(function CatalogRow({
           <p className="truncate text-xs text-[--muted]">
             {capitalise(catalog.overrideType ?? catalog.type)} ·{' '}
             {merged ? 'Merged catalog' : catalog.addonName}
+            {audienceSummary && ` · ${audienceSummary}`}
           </p>
         </div>
         <div className="hidden flex-shrink-0 items-center gap-1 md:flex">
@@ -202,6 +211,13 @@ const CatalogRow = memo(function CatalogRow({
             onToggleEnabled(catalog.id, catalog.type, value)
           }
         />
+        {onAudiences && (
+          <AudienceButton
+            className="h-8 w-8 text-lg"
+            summary={audienceSummary}
+            onClick={() => onAudiences(catalog)}
+          />
+        )}
         <IconButton
           rounded
           size="sm"
@@ -341,6 +357,7 @@ function CatalogSettingsModal({
   onClose: () => void;
 }) {
   const merged = isMerged(catalog);
+  const { setUserData } = useUserData();
   const [newName, setNewName] = useState(catalog.name || '');
   const [newType, setNewType] = useState(
     catalog.overrideType || catalog.type || ''
@@ -358,15 +375,30 @@ function CatalogSettingsModal({
     >
       <div className="space-y-4">
         {merged && (
-          <Button
-            className="w-full"
-            intent="white"
-            rounded
-            leftIcon={<LuMerge />}
-            onClick={onEditMerged}
-          >
-            Edit name and sources
-          </Button>
+          <div className="space-y-2">
+            <Button
+              className="w-full"
+              intent="white"
+              rounded
+              leftIcon={<LuMerge />}
+              onClick={onEditMerged}
+            >
+              Edit name and sources
+            </Button>
+            <Button
+              className="w-full"
+              intent="alert-subtle"
+              rounded
+              leftIcon={<LuTrash2 />}
+              onClick={() => {
+                setUserData((prev) => withoutMergedCatalog(prev, catalog.id));
+                toast.success('Merged catalog deleted');
+                onClose();
+              }}
+            >
+              Delete merged catalog
+            </Button>
+          </div>
         )}
         {!merged && (
           <form

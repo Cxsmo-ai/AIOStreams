@@ -6,7 +6,7 @@ import {
   fetchRemoteCapped,
   readBodyCapped,
   readBodyUpTo,
-} from './safe-fetch.js';
+} from './http/safe-fetch.js';
 
 const options = {
   maxBytes: 1024,

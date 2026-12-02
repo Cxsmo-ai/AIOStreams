@@ -1,5 +1,363 @@
 # Changelog
 
+## [0.13.0](https://github.com/Viren070/AIOStreams/compare/smart-tv-v0.12.0...smart-tv-v0.13.0) (2026-11-21)
+
+
+### Features
+
+* add a hero band and backgroundVideo to collection pages ([9cf0a89](https://github.com/Viren070/AIOStreams/commit/9cf0a89c4e776c585db076aa89370401c2aac383))
+* show a collection's sources as tabs or rows ([9cf0a89](https://github.com/Viren070/AIOStreams/commit/9cf0a89c4e776c585db076aa89370401c2aac383))
+* **web:** add a picture-in-picture shortcut ([9cf0a89](https://github.com/Viren070/AIOStreams/commit/9cf0a89c4e776c585db076aa89370401c2aac383))
+
+
+### Bug Fixes
+
+* **web:** dock the mini player only in a shown page ([9cf0a89](https://github.com/Viren070/AIOStreams/commit/9cf0a89c4e776c585db076aa89370401c2aac383))
+* **web:** give each page-drawn subtitle line its own direction ([9cf0a89](https://github.com/Viren070/AIOStreams/commit/9cf0a89c4e776c585db076aa89370401c2aac383))
+* **web:** keep a touch's focus from waking the player's hidden controls ([9cf0a89](https://github.com/Viren070/AIOStreams/commit/9cf0a89c4e776c585db076aa89370401c2aac383))
+* **web:** leave mixed libraries out of Discover's collection picker ([9cf0a89](https://github.com/Viren070/AIOStreams/commit/9cf0a89c4e776c585db076aa89370401c2aac383))
+* **web:** size the page background to the tallest viewport ([9cf0a89](https://github.com/Viren070/AIOStreams/commit/9cf0a89c4e776c585db076aa89370401c2aac383))
+
+## [0.12.0](https://github.com/Viren070/AIOStreams/compare/smart-tv-v0.11.0...smart-tv-v0.12.0) (2026-11-19)
+
+
+### Features
+
+* add settings for everyone and let the owner change other profiles' settings ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** give the saved servers one shared profile picker ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** keep the pages Back returns to mounted ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** list other saved servers' profiles on the profile picker ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** open settings sections with the slide-over ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+
+
+### Bug Fixes
+
+* **ui:** pass the Combobox's className to its trigger ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** add Path to the version list's fields ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** ask for addon subtitles once a version plays ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** don't retrace the jump out of a navigation box ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** hide the pages' wash under a back slide to a page without it ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** keep a scrolled-away bar away while a page scrolls down from its top ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** leave the player's controls hidden on swipes, skips and pauses ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** line up page titles and controls across pages ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** paint the guide as an art wash panel ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** put AVPlay's object under the page's background on Samsung TVs ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** ring a TV list's whole filter row ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** send live streams a VLC user agent from the apps' players ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** slide a page back the same way from either edge ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+* **web:** time the pause screen from the last input ([e44297f](https://github.com/Viren070/AIOStreams/commit/e44297f2d148712d6c203096d54130aab0bdcbeb))
+
+## [0.11.0](https://github.com/Viren070/AIOStreams/compare/smart-tv-v0.10.0...smart-tv-v0.11.0) (2026-11-17)
+
+
+### Features
+
+* **android:** blend subtitles on the GPU ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **desktop:** add graphics card super resolution ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** add a Live TV setting that takes channels off home or hides them ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** add switches for each player gesture ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** make the card preview one switch that opens by keys and pops out by mouse ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** pick the pages the artwork background shows behind ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** regroup the settings and add a search ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+
+
+### Bug Fixes
+
+* **ui:** scroll carousels with sideways wheel gestures in place of the wheel drag plugin ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **ui:** stop sideways wheel scrolling from flickering carousels ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** bring up the controls on OK during a live stream ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** clear the paper behind a select's scroll arrows on glass panels ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** clip a card grid while its preview pushes cards aside ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** ignore a keyup with no key while nothing is held ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** save a found server at the address it answered at after redirects ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+* **web:** skip the browser's position state for live streams ([050ed61](https://github.com/Viren070/AIOStreams/commit/050ed617655edfbb3eb1825d98e00502609b2af1))
+
+## [0.10.0](https://github.com/Viren070/AIOStreams/compare/smart-tv-v0.9.0...smart-tv-v0.10.0) (2026-11-14)
+
+
+### Features
+
+* **ui:** open a combobox's list with the keys on its filter ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** add a background taken from the title's artwork ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** add sorts and more filters to libraries and favourites ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** approve another device's Quick Connect code from Account settings ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** follow the user's download and preference permissions ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** move the player into a Document Picture-in-Picture window ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** offer the in progress, watched and favourite filters on stock servers only ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** play a server's transcode where the player can't take a version ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** play a title's only version without listing it ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** play any HLS link through hls.js where the browser has no HLS ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** put card grids under the preview host ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** search collections and episodes on servers without extensions ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** ship a web app manifest in the standalone build served on the web ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** sort Continue watching by the later of the last watch and the next episode's airing ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** sort home library rows newest first on servers without extensions ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** treat titles with an Anime genre or tag as anime ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** use the server's chapters and trickplay pictures in the player ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+
+
+### Bug Fixes
+
+* **ui:** replace opacity modifiers on CSS variable colours ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** add useSearchParam to keep a page's choices in its address ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** clear the following heroes' shades and trailer veil over the artwork background ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** end a remote's scrub from the bar's Play button ([#1774](https://github.com/Viren070/AIOStreams/issues/1774)) ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** fade the version list's art out with a mask ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** fall back to Safari's prefixed fullscreen API and hide the button without one ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** give a page swiped back a copy of the artwork wash ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** hold the next episode prompt until the episode plays, and play on once ([#1773](https://github.com/Viren070/AIOStreams/issues/1773)) ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** let webOS open its keyboard on a text field ([#1585](https://github.com/Viren070/AIOStreams/issues/1585)) ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** offer Live TV groups only where the view marks its genres as groups ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** open a TV's keyboard from an open list's filter ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** open versions through the stream route of servers without extensions ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** put the favourites sort beside the tabs and Random pick at the end ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** replace opacity modifiers on CSS variable colours ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** replace the guide and calendar loading skeletons ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** send ApiKey on the session socket ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** word settings help for servers without addons ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+
+
+### Performance Improvements
+
+* **ui:** reuse the number formats formatBytes makes ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** ask for 20 items in a grid's first page ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+* **web:** switch settings tabs as soon as one takes focus ([3727a19](https://github.com/Viren070/AIOStreams/commit/3727a19195de932b99f33089735a20add12d48bf))
+
+## [0.9.0](https://github.com/Viren070/AIOStreams/compare/smart-tv-v0.8.0...smart-tv-v0.9.0) (2026-11-12)
+
+
+### Features
+
+* **smart-tv:** add a webOS service that fetches past CORS ([d2fc882](https://github.com/Viren070/AIOStreams/commit/d2fc8827dcfd6d4bcefb0a38228eb7a1206eedc8))
+* **ui:** give confirmation dialogs a name and a focus return ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **ui:** take a colour typed without its # ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** add a launch splash to the standalone build ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add a live mode to the player ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add a Live TV page ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add a mini player that plays on over the pages ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add a picture-in-picture button and an HDR output setting ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add a programme guide to Live TV ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add a setting for how long the hero stays on each title ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** add a setting to blur episodes not started ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add a start page setting ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add a time format setting ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add anime upscaling and mpv shaders to the Android app ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add the desktop app's picture-in-picture overlay ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** add WebGPU-Player as a browser engine ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** ask for a metadata addon on a title without details ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** ask version lists for only the fields they read ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** bend the liquid glass bar's backdrop toward its middle like a lens ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** bigger icons in the bottom bar without names ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** bind the channel keys to next and previous chapter ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** centre the hero and item heading on phones ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** draw liquid glass as a lens around its middle line, with a lit rim ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** fade what's over the art as a phone scrolls ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** fill the phone's title row in a set order, and keep tablets on the inline row ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** find channels in search ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** give shows Play and More info in the rotating hero ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** give the page players the file's subtitle index and lines ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** go to a channel by its number on Live TV ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** hide the mini player's video while it loads or stalls ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** list channels on Home and in Favourites ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** list every page in the bottom bar and its menu ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** list WebGPU-Player and the decoders it ships on the licences page ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** log live recovery's reopens, give-ups and version switches to the app ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** make WebGPU the browsers' default engine and first choice ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** mark the open season with a sliding bar ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** mark unaired episodes the server still lets play, and ask before playing one ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** move the page with Android's back swipe ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** offer anime upscaling in the desktop app ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** offer many Live TV groups in a searchable picker ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** open titles in a view transition on touch devices ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** pick a tab on a press, waiting only out a held key ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** pick the group picker's last group again when the keys come back to it ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** play earlier programmes from the guide ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** play or pause with Select while the player's controls are hidden ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** play trailers by themselves in cards, the hero and title pages ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** put a server subtitle's title on a line of its own ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** put a title's actions in a labelled row and a More sheet on touch screens ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** put the window buttons in the player's top bar ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** read a Matroska file's own subtitles and draw ASS and PGS ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** read files past CORS through the webOS service ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** remember a version's release and stand in for it when gone ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** remind of later programmes ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** reopen Live TV on the channel it was left on ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** resolve YouTube trailers on LG and Samsung TVs ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** run anime upscaling and the user's shaders in the WebGPU engine ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** scroll a title's backdrop and the rotating hero at half speed ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** send AllVersions with PlaybackInfo ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** send daily and monthly usage counts to Aptabase ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** send SkipSubtitles on version list requests ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** send the player's duration as RunTimeTicks in playback reports ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** show episodes title first, with their air date and a menu button ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** show Live TV's guide only when its channels have programmes ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** show the player's chapters in a sheet with pictures ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** show the time in the player's top bar ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** slide the bottom bar away while scrolling down ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** start live TV without subtitles and keep track picks per channel ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** take a Matroska file's subtitle blocks from the WebGPU engine as it reads them ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** tell the app's player when a source is live ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+
+
+### Bug Fixes
+
+* **ui:** keep typed colour text while it names the stored colour ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** blur unstarted episodes in the calendar ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** cancel sideways hero swipes so they don't fling ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** clamp the subtitle lift's easing progress ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** clear now playing when leaving the trailers ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** count only listboxes outside a page as overlays ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** drop a live playback's unsent stop ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** drop chapter titles that are only a timestamp ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** fade the home hero's backdrop out at its bottom edge ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** focus the item menu's first entry when keys open it ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** format date-only air dates on their own day ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** go up from the guide to the programme's buttons ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** hide the side rails' scrollbars ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** hurry a file's subtitle reads while lines near the playhead are unread ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** ignore a new page's jump in the bars' scroll tracking ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** keep Live TV's group when going up from the channels ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** keep the skip flash in place while skips add up ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** leave channels without details out of recent channels ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** let popovers hide the app's video only where they cover it ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** lift the player time over the seek bar's press area ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** limit episode highlights to key focus and pointers that hover ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** mark the card whose menu is open and leave it unblurred ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** move within an entered box before taking the way back ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** name tracks by language and kind, with their own title on a line below ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** offer the Live TV guide when its view is marked as having one ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** place the app's small video by the page's zoom ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** reopen live sources that end, fail or stall ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** search for the last channel only when there is one ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** send planned skips to the Android app only ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** set the trailer embed's referrer policy ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** skip reopens for live links the browser says it can't play ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** skip seek thumbnails for live streams ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** skip the fade on item art that's ready at once ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** start keys on a tab list's selected tab when nothing is focused ([109b5d1](https://github.com/Viren070/AIOStreams/commit/109b5d1d27f1e50e4f012ede3aa9c0f1494f8f85))
+* **web:** start the back slide only when Back leaves the page ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** swap the Play icon and size restart with Resume ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** switch an engine's track pick that misreads the user's languages ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** take a trailer's original language from its original audio ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** take Back on the player's failure screen ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** use the wide item backdrop in landscape ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+
+
+### Performance Improvements
+
+* **web:** clip TV rows instead of scrolling them ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** hold the controls' visibility and the subtitle lift in live values ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** keep Live TV key focus in the guide and the list ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** mark loading boxes with a ref instead of data-nav-wait ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** memoize row slides and Home's library row cards ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** order the artwork queue by distance from the screen ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** parse each artwork address once ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** reuse date formatters ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** stop re-rendering the player page on unchanged state reports ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+* **web:** take controller buttons from the app instead of polling ([f9d8f92](https://github.com/Viren070/AIOStreams/commit/f9d8f927f344979ad429542e198aa90d27bf815f))
+
+## [0.8.0](https://github.com/Viren070/AIOStreams/compare/smart-tv-v0.7.0...smart-tv-v0.8.0) (2026-10-29)
+
+
+### Features
+
+* **web:** add a licences list to the About page ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** add a setting to preload a title's versions as its page opens ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** add shuffle and repeat to playlists ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** drag the hero's titles with the mouse too ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** ease subtitles to a new height rather than jump ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** ease the subtitle height every frame ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** hide languages under half translated ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** hold a new subtitle height under the controls for a while ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** let tab names hide on the bottom bar too ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** move a player menu's page rows above its list ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** offer top tabs on desktops and tablets ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** open a preview over the home card the pointer or focus rests on ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** scrub with a TV remote through a row of pictures ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** show a badge for each rating source ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** show what's playing over the picture once paused for a while ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** skip on a remote's press and scrub through pictures on a hold ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** slide the subtitle the page draws above the controls ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** tell the Android app when the controls show ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+
+
+### Bug Fixes
+
+* **web:** drop chapter-named openings, recaps and previews over three minutes ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** fit the bottom bar to its icons when tab names are hidden ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** give the skipping settings' Previews label its own context ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** let React listen for transition and animation ends ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** raise and lower subtitles a percent at a time ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** size TV artwork from the screen and layout widths ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** snap the volume bar to full volume ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+* **web:** start keys on the sync-by-ear panel's Heard button ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+
+
+### Performance Improvements
+
+* **web:** size artwork for the pixels the page is drawn at ([7e31b76](https://github.com/Viren070/AIOStreams/commit/7e31b766aa993053bf0f84b0288e1e11cc543622))
+
+## [0.7.0](https://github.com/Viren070/AIOStreams/compare/smart-tv-v0.6.0...smart-tv-v0.7.0) (2026-10-23)
+
+
+### Features
+
+* **web:** add a random pick for a show's episodes and your favourites ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** add a setting for the reactions sent in a party ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** add a time-left toggle and an end time above the player's seek bar ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** add playlists ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** allow a negative subtitle height ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** ask for a second Back before leaving the Android app from Home ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** clear the launched player's queue when nothing plays next ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** connect to a config's server from its manifest URL ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** draw each buffered range on the seek bar ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** fetch a server subtitle again each time it is picked ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** leave the thumbnail out of double-tap seek previews ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** offer the Android app's download folder choice ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** put the profile first in the TV rail and corner menu ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** reorder the player's option buttons by purpose ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** select tabs as a remote or keyboard moves onto them ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** send continue watching to the Android TV app's Watch Next row ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** send X-AIOStreams-* headers to servers listing clientHints ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** show cover immediately on auto play first ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** show party reactions beside the open party sheet ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** show the cache size setting in the desktop app ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** show the cache's time behind in Exo stats ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** show the seek-bar picture for arrow-key seeks only on TVs ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** sort the merged Continue watching row by watch time ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** take a party's next titles from its queue ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+
+
+### Bug Fixes
+
+* **web:** abort item and image fetches nothing waits on ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** close the open player menu when another opens ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** dont gate party settings on party feature ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** drop the focus ring from body and #root ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** focus the custom CSS toast's Keep when applied from keys ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** give the About page's Credits title its own context ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** hold a skip's seek-bar picture for a second ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** keep the TV rail's fading layers composited with will-change ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** memoise the playback info query helpers ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** move along the player menu's stepper rows with left and right ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** paint the page's scrollbar in the page colour ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** read buffered ranges from one snapshot ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** remember the subtitle type picked for a show ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** return nothing from the calendar agenda's scroll ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** reword the audio help for remembering picks per show ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** send a pending settings save before reading them back ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** send a segment already skipped as offered ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** size the shut TV rail's buttons to its icons ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** skip the navigation when a key press starts focus on a page ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** take Back in the profile PIN prompt ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+
+
+### Performance Improvements
+
+* **web:** fade cards and artwork in only when on screen ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** find glide layers among a box's children ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+* **web:** save a query's answer once it stops changing ([367ef79](https://github.com/Viren070/AIOStreams/commit/367ef799a4fd68c737c0a141b4d3cceaf4738d9b))
+
 ## [0.6.0](https://github.com/Viren070/AIOStreams/compare/smart-tv-v0.5.0...smart-tv-v0.6.0) (2026-10-20)
 
 

@@ -352,6 +352,13 @@ export const presetsSchema = {
     timeoutEnv: 'DEFAULT_STREMTHRU_TORZ_TIMEOUT',
     userAgentEnv: 'DEFAULT_STREMTHRU_TORZ_USER_AGENT',
   }),
+  cauldron: basicPreset({
+    label: 'Cauldron',
+    default: ['https://cauldron.forthewizards.uk'],
+    envBase: 'CAULDRON_URL',
+    timeoutEnv: 'DEFAULT_CAULDRON_TIMEOUT',
+    userAgentEnv: 'DEFAULT_CAULDRON_USER_AGENT',
+  }),
   streamfusion: basicPreset({
     label: 'StreamFusion',
     default: ['https://stream-fusion.stremiofr.com'],
@@ -465,7 +472,7 @@ export const presetsSchema = {
   }),
   doctorWhoUniverse: basicPreset({
     label: 'Doctor Who Universe',
-    default: ['https://new-who.onrender.com'],
+    default: ['https://whoniverse.nubblyn.com'],
     envBase: 'DOCTOR_WHO_UNIVERSE_URL',
     timeoutEnv: 'DEFAULT_DOCTOR_WHO_UNIVERSE_TIMEOUT',
     userAgentEnv: 'DEFAULT_DOCTOR_WHO_UNIVERSE_USER_AGENT',

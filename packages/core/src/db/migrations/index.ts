@@ -60,6 +60,8 @@ import { wetrakrRequestQuota } from './900011_wetrakr_request_quota.js';
 import { trackerProviderLinkState } from './900041_tracker_provider_link_state.js';
 import { trackerOutboxGeneration } from './900042_tracker_outbox_generation.js';
 import { jellyfinTrackerBridgeChanges } from './901001_jellyfin_tracker_bridge_changes.js';
+import { jellyfinPlaylists } from './0049_jellyfin_playlists.js';
+import { watchSessionLive } from './0050_watch_session_live.js';
 import type { Migration } from './types.js';
 
 export const MIGRATIONS: readonly Migration[] = [
@@ -130,6 +132,10 @@ export const MIGRATIONS: readonly Migration[] = [
   ].map((migration, index) => ({ ...migration, id: 900012 + index })),
   trackerProviderLinkState,
   trackerOutboxGeneration,
+  ...[jellyfinPlaylists, watchSessionLive].map((migration, index) => ({
+    ...migration,
+    id: 900043 + index,
+  })),
   jellyfinTrackerBridgeChanges,
 ];
 

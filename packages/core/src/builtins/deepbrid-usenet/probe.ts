@@ -93,7 +93,7 @@ export async function probeDeepbridVideo(
         timeout: options.timeoutMs,
         signal: options.signal,
         headers,
-        rawOptions: { redirect: 'manual' },
+        redirect: 'manual',
       });
     } catch {
       return false;

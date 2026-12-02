@@ -1,19 +1,27 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSession } from '../session';
-import { firstInLanguages, languageCode, sameLanguage } from '../languages';
+import { useSession } from '@/lib/jellyfin/session';
+import { firstInLanguages, languageCode, sameLanguage } from '@/lib/languages';
 import {
   audioLanguages,
   ORIGINAL_LANGUAGE,
   subtitleLanguages,
   usePlaybackPrefs,
-} from '../user-config';
-import type { PlaybackPrefs } from '../user-config';
+} from '@/lib/jellyfin/user-config';
+import type { PlaybackPrefs } from '@/lib/jellyfin/user-config';
+import {
+  bestOfTypes,
+  subtitleType,
+  subtitleTypes,
+} from '@/lib/subtitles/tracks';
 import type { PlayerController, Track } from './controller';
-import type { BaseItemDto, SourceInfo } from '../types';
+import type { BaseItemDto, SourceInfo } from '@/lib/jellyfin/types';
 
 /** The user's display preferences under this id hold a pick per show. */
 const PREFS_ID = 'aiostreams-web-tracks';
-/** `audio|subtitle`: a language code each, `off` for no subtitles, or empty. */
+/**
+ * `audio|subtitle`: a language code each, `off` for no subtitles, or empty.
+ * A subtitle's type can follow its language, as in `eng:forced`.
+ */
 type Picks = Record<string, string>;
 const OFF = 'off';
 
@@ -22,8 +30,18 @@ interface ShowPick {
   subtitle?: string;
 }
 
-const showOf = (item: BaseItemDto) =>
-  item.Type === 'Episode' ? (item.SeriesId ?? undefined) : undefined;
+/** A channel's programmes share the channel's pick, as episodes share their show's. */
+function showOf(item: BaseItemDto): string | undefined {
+  if (item.Type === 'Episode') return item.SeriesId ?? undefined;
+  if (item.Type === 'TvChannel') return item.Id ?? undefined;
+  if (item.Type === 'Program') return item.ChannelId ?? undefined;
+}
+
+/** Live TV starts without subtitles, whatever the user's languages. */
+const settingsFor = (prefs: PlaybackPrefs, item: BaseItemDto): PlaybackPrefs =>
+  item.Type === 'TvChannel' || item.Type === 'Program'
+    ? { ...prefs, SubtitleMode: 'None' }
+    : prefs;
 
 function pickOf(picks: Picks | undefined, showId: string): ShowPick {
   const [audio, subtitle] = (picks?.[showId] ?? '').split('|');
@@ -67,10 +85,11 @@ export function useShowPicks() {
 
 /** The user's languages, with the ones they picked for this show first. */
 export function withShowPick(
-  prefs: PlaybackPrefs,
+  settings: PlaybackPrefs,
   picks: Picks | undefined,
   item: BaseItemDto
 ): PlaybackPrefs {
+  const prefs = settingsFor(settings, item);
   const showId = showOf(item);
   if (!showId) return prefs;
   const { audio, subtitle } = pickOf(picks, showId);
@@ -86,12 +105,18 @@ export function withShowPick(
   if (subtitle && prefs.RememberSubtitleSelections !== false) {
     if (subtitle === OFF) out.SubtitleMode = 'None';
     else {
+      const [lang, type] = subtitle.split(':');
       out.SubtitleLanguages = [
-        subtitle,
-        ...subtitleLanguages(prefs).filter((l) => !sameLanguage(l, subtitle)),
+        lang,
+        ...subtitleLanguages(prefs).filter((l) => !sameLanguage(l, lang)),
       ];
-      out.SubtitleLanguagePreference = subtitle;
+      out.SubtitleLanguagePreference = lang;
       out.SubtitleMode = 'Always';
+      if (type)
+        out.SubtitleTypes = [
+          type,
+          ...subtitleTypes(prefs).filter((t) => t !== type),
+        ];
     }
   }
   return out;
@@ -149,7 +174,7 @@ export function useShowTrackPicks(
   item: BaseItemDto,
   source: SourceInfo
 ): PlayerController {
-  const { prefs } = usePlaybackPrefs();
+  const prefs = settingsFor(usePlaybackPrefs().prefs, item);
   const save = useSavePick();
   const showId = showOf(item);
   if (!showId) return player;
@@ -172,15 +197,33 @@ export function useShowTrackPicks(
         });
         return;
       }
-      const lang = langOf(player.subtitleTracks.find((t) => t.id === id));
+      const track = player.subtitleTracks.find((t) => t.id === id);
+      const lang = langOf(track);
       if (!lang) return;
+      const typeOf = (t: Track | undefined) => subtitleType(t?.facts ?? {});
+      const type = typeOf(track);
       const first = firstInLanguages(
         subtitleLanguages(prefs),
         player.subtitleTracks,
         (t) => t.lang
       );
-      const usual = prefs.SubtitleMode === 'Always' && langOf(first) === lang;
-      save(showId, { subtitle: usual ? undefined : lang });
+      const shown =
+        langOf(first) === lang
+          ? bestOfTypes(
+              player.subtitleTracks.filter((t) => langOf(t) === lang),
+              (t) => t.facts ?? {},
+              prefs
+            )
+          : undefined;
+      const usual =
+        prefs.SubtitleMode === 'Always' && !!shown && typeOf(shown) === type;
+      save(showId, {
+        subtitle: usual
+          ? undefined
+          : type === 'commentary'
+            ? lang
+            : `${lang}:${type}`,
+      });
     },
   };
 }

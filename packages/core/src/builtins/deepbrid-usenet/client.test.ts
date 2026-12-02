@@ -139,7 +139,7 @@ test('official torrent add accepts only a valid magnet and returns a safe ID', a
     .intercept({
       path: '/api/v1/torrents/add',
       method: 'POST',
-      body: `magnet=${encodeURIComponent(magnet)}`,
+      body: /magnet=magnet%3A%3Fxt%3Durn%3Abtih%3Aa{40}%26dn%3DTest/,
     })
     .reply(200, { error: 0, id: 45, link: 'https://signed.example/private' });
   setGlobalDispatcher(mockAgent);

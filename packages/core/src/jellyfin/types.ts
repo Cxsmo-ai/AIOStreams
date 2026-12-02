@@ -12,10 +12,17 @@ export type JellyfinDescriptor =
   | { k: 'movie'; t: string; i: string; p?: string }
   | { k: 'series'; t: string; i: string }
   | { k: 'boxset'; t: string; i: string }
+  /** One source of a collection, or without `c` its listed titles. */
+  | { k: 'part'; t: string; i: string; st?: string; c?: string; g?: string }
   | { k: 'season'; t: string; i: string; s: number }
   | { k: 'episode'; t: string; i: string; s: number; e: number; v: string }
   | { k: 'person'; n: string; i?: string }
-  | { k: 'source'; h: string };
+  | { k: 'source'; h: string }
+  | { k: 'livetv' }
+  /** A channel's programme by its start, in epoch milliseconds. */
+  | { k: 'program'; t: string; i: string; at: number };
+
+export type ProgramDescriptor = Extract<JellyfinDescriptor, { k: 'program' }>;
 
 export type PersonDescriptor = Extract<JellyfinDescriptor, { k: 'person' }>;
 
@@ -40,6 +47,8 @@ export interface AiostreamsSourceExtension {
   description: string;
   addon: string;
   service?: string;
+  /** Opaque, and the same from every addon that lists the file. */
+  release?: string;
   cached?: boolean;
   proxied?: boolean;
   resolution?: string;
@@ -116,6 +125,8 @@ export interface PlaybackMemo {
   videoId: string;
   psid: string;
   sources: MediaSourceRecord[];
+  /** How many versions past the version limit the run found. */
+  more?: number;
   addonSubtitles: SubtitleTrack[];
   /** The requested title, for its original language and a pack's probed files. */
   titleMetadata?: TitleMetadata;
@@ -127,7 +138,7 @@ export interface MemoPointer {
   uuid: string;
   encryptedPassword: string;
   itemId: string;
-  persona?: string;
+  profile?: string;
   /** Only on the pointers to a play session. */
   scope?: string;
 }

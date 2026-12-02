@@ -90,8 +90,8 @@ export class LocalWatchStateProvider implements WatchStateProvider {
     scope: WatchScope,
     event: WatchEvent
   ): Promise<WatchStateRow | null> {
-    // Per history, or two personas on one episode would share a pending slot.
-    const key = `${scope.uuid}|${scope.persona}|${event.identity.itemKey}`;
+    // Per history, or two profiles on one episode would share a pending slot.
+    const key = `${scope.uuid}|${scope.profile}|${event.identity.itemKey}`;
     switch (event.type) {
       case 'progress': {
         if (
@@ -106,7 +106,7 @@ export class LocalWatchStateProvider implements WatchStateProvider {
           positionMs: event.positionMs ?? 0,
           durationMs: event.durationMs,
           snapshot: event.snapshot,
-          at: Date.now(),
+          at: event.at ?? Date.now(),
         });
         this.schedule();
         return null;
@@ -202,7 +202,7 @@ export class LocalWatchStateProvider implements WatchStateProvider {
     const keys = itemKeys
       ? await WatchStateRepository.withSpellings(scope, itemKeys)
       : undefined;
-    const prefix = `${scope.uuid}|${scope.persona}|`;
+    const prefix = `${scope.uuid}|${scope.profile}|`;
     const only = keys ? new Set(keys) : null;
     for (const key of this.pending.keys()) {
       if (!key.startsWith(prefix)) continue;
@@ -233,12 +233,13 @@ export class LocalWatchStateProvider implements WatchStateProvider {
     this.pending.clear();
     for (const p of batch) {
       try {
-        await this.write(p.scope, p.identity, this.progressPatch(p));
+        // A stop or mark made since this tick arrived, on any replica, wins.
+        await this.write(p.scope, p.identity, this.progressPatch(p), p.at);
       } catch (error) {
         logger.warn(
           {
             uuid: p.scope.uuid,
-            persona: p.scope.persona,
+            profile: p.scope.profile,
             itemKey: p.identity.itemKey,
             err: error instanceof Error ? error.message : String(error),
           },
@@ -317,10 +318,13 @@ export class LocalWatchStateProvider implements WatchStateProvider {
   private async write(
     scope: WatchScope,
     identity: WatchIdentity,
-    patch: WatchStatePatch
-  ): Promise<WatchStateRow> {
-    const row = await WatchStateRepository.upsert(scope, identity, patch);
-    this.notify(scope, [row]);
+    patch: WatchStatePatch,
+    unlessPlayedAfter?: number
+  ): Promise<WatchStateRow | null> {
+    const row = await WatchStateRepository.upsert(scope, identity, patch, {
+      unlessPlayedAfter,
+    });
+    if (row) this.notify(scope, [row]);
     return row;
   }
 

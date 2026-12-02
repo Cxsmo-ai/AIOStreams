@@ -349,7 +349,7 @@ async function handleDeepbridPlayback(
         timeout: 120_000,
         signal: controller.signal,
         headers,
-        rawOptions: { redirect: 'manual' },
+        redirect: 'manual',
       });
       if (
         playbackMode === 'direct' &&

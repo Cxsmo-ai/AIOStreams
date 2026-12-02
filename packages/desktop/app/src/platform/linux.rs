@@ -1,22 +1,26 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_void};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use aiostreams_desktop_core::bridge::{Outbound, VideoFrame};
 use aiostreams_desktop_core::mpv::Mpv;
 use aiostreams_desktop_core::render::{NativeDisplay, RenderContext};
 use gtk4::prelude::*;
-use gtk4::{gio, glib};
+use gtk4::{gdk, gio, glib};
 use libloading::Library;
+
+use super::small::{Small, event};
 
 /// Custom protocols are served from `<scheme>://localhost` on Linux.
 pub const APP_URL: &str = "aiostreams://localhost/";
 pub const PLATFORM: &str = "linux";
+pub const PIP: bool = false;
 pub const WEB_DATA_DIR: &str = "WebKit";
 
 /// Held for as long as the app runs.
@@ -74,6 +78,7 @@ type ProcFn = unsafe extern "C" fn(*const c_char) -> *mut c_void;
 struct Gl {
     egl_get_proc: Option<ProcFn>,
     egl_current: Option<unsafe extern "C" fn() -> *mut c_void>,
+    egl_display: Option<unsafe extern "C" fn() -> *mut c_void>,
     glx_get_proc: Option<ProcFn>,
     _libs: Vec<Library>,
 }
@@ -89,15 +94,17 @@ fn gl() -> &'static Gl {
             lib.as_ref()
                 .and_then(|l| l.get::<ProcFn>(name).ok().map(|s| *s))
         };
+        let current = |name: &[u8]| unsafe {
+            egl.as_ref().and_then(|l| {
+                l.get::<unsafe extern "C" fn() -> *mut c_void>(name)
+                    .ok()
+                    .map(|s| *s)
+            })
+        };
         Gl {
             egl_get_proc: sym(&egl, b"eglGetProcAddress\0"),
-            egl_current: unsafe {
-                egl.as_ref().and_then(|l| {
-                    l.get::<unsafe extern "C" fn() -> *mut c_void>(b"eglGetCurrentContext\0")
-                        .ok()
-                        .map(|s| *s)
-                })
-            },
+            egl_current: current(b"eglGetCurrentContext\0"),
+            egl_display: current(b"eglGetCurrentDisplay\0"),
             glx_get_proc: sym(&glx, b"glXGetProcAddressARB\0"),
             _libs: egl.into_iter().chain(glx).collect(),
         }
@@ -118,6 +125,49 @@ unsafe extern "C" fn get_proc_address(_ctx: *mut c_void, name: *const c_char) ->
     }
 }
 
+/// The render node of the GPU behind GTK's current EGL context, held open for the app's life.
+fn render_node() -> Option<c_int> {
+    static NODE: OnceLock<Option<std::fs::File>> = OnceLock::new();
+    const DEVICE_EXT: c_int = 0x322C;
+    const DRM_RENDER_NODE_FILE_EXT: c_int = 0x3377;
+    type QueryDisplay = unsafe extern "C" fn(*mut c_void, c_int, *mut isize) -> u32;
+    type QueryDevice = unsafe extern "C" fn(*mut c_void, c_int) -> *const c_char;
+    let node = NODE.get_or_init(|| {
+        let gl = gl();
+        let (get, display) = (gl.egl_get_proc?, gl.egl_display?);
+        // SAFETY: EGL's extension lookups with egl.h's types, on the current display.
+        let path = unsafe {
+            let query_display = get(c"eglQueryDisplayAttribEXT".as_ptr());
+            let query_device = get(c"eglQueryDeviceStringEXT".as_ptr());
+            let dpy = display();
+            if query_display.is_null() || query_device.is_null() || dpy.is_null() {
+                return None;
+            }
+            let query_display: QueryDisplay = std::mem::transmute(query_display);
+            let query_device: QueryDevice = std::mem::transmute(query_device);
+            let mut device = 0isize;
+            if query_display(dpy, DEVICE_EXT, &mut device) == 0 {
+                return None;
+            }
+            let name = query_device(device as *mut c_void, DRM_RENDER_NODE_FILE_EXT);
+            if name.is_null() {
+                return None;
+            }
+            std::ffi::CStr::from_ptr(name)
+                .to_string_lossy()
+                .into_owned()
+        };
+        log::info!("render node {path}");
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .inspect_err(|e| log::warn!("render node {path}: {e}"))
+            .ok()
+    });
+    node.as_ref().map(std::os::fd::AsRawFd::as_raw_fd)
+}
+
 /// The framebuffer GTK bound for this frame; a GLArea draws into its own.
 fn current_fbo() -> i32 {
     const DRAW_FRAMEBUFFER_BINDING: u32 = 0x8CA6;
@@ -132,6 +182,23 @@ fn current_fbo() -> i32 {
         let mut fbo: c_int = 0;
         get(DRAW_FRAMEBUFFER_BINDING, &mut fbo);
         fbo
+    }
+}
+
+/// For a frame with no render context, whose buffer would show whatever was left in it.
+fn clear() {
+    const COLOR_BUFFER_BIT: u32 = 0x4000;
+    type ClearColor = unsafe extern "C" fn(f32, f32, f32, f32);
+    type Clear = unsafe extern "C" fn(u32);
+    // SAFETY: looked up for the current context, with gl.h's types.
+    unsafe {
+        let color = get_proc_address(std::ptr::null_mut(), c"glClearColor".as_ptr());
+        let clear = get_proc_address(std::ptr::null_mut(), c"glClear".as_ptr());
+        if color.is_null() || clear.is_null() {
+            return;
+        }
+        std::mem::transmute::<*mut c_void, ClearColor>(color)(0.0, 0.0, 0.0, 1.0);
+        std::mem::transmute::<*mut c_void, Clear>(clear)(COLOR_BUFFER_BIT);
     }
 }
 
@@ -163,7 +230,13 @@ type Render = Rc<RefCell<Option<RenderContext>>>;
 thread_local! {
     static AREA: RefCell<Option<gtk4::GLArea>> = const { RefCell::new(None) };
     static RENDER: RefCell<Option<Render>> = const { RefCell::new(None) };
+    static MPV: RefCell<Option<Arc<Mpv>>> = const { RefCell::new(None) };
 }
+
+/// Files loaded so far, so a release timed from an earlier stop leaves a later file's context.
+static LOADS: AtomicU64 = AtomicU64::new(0);
+static IDLE: AtomicBool = AtomicBool::new(true);
+const RELEASE_AFTER: Duration = Duration::from_secs(30);
 
 /// Draws the next frame when it is due, not in mpv's own wait, which would hold up the UI thread.
 fn update_video() {
@@ -197,11 +270,35 @@ fn update_video() {
     }
 }
 
-/// The GLArea mpv's render API draws into, beneath the web view.
+type OnInput = Rc<RefCell<Option<Box<dyn Fn(Outbound)>>>>;
+
+fn emit(on_input: &OnInput, message: Outbound) {
+    if let Some(on_input) = on_input.borrow().as_ref() {
+        on_input(message);
+    }
+}
+
+/// The video moves under the pointer, so it is placed from the window's coordinates.
+fn pointer(gesture: &gtk4::GestureDrag) -> Option<(f64, f64)> {
+    gesture.current_event()?.position()
+}
+
+fn round(corners: &gtk4::CssProvider, (top, bottom): (f64, f64)) {
+    corners.load_from_string(&format!(
+        "#video {{ border-radius: {top}px {top}px {bottom}px {bottom}px; }}"
+    ));
+}
+
+/// The GLArea mpv's render API draws into, beneath the web view, or over it where
+/// the page's mini player leaves room.
 pub struct VideoSurface {
     overlay: gtk4::Overlay,
     area: gtk4::GLArea,
     render: Render,
+    small: Rc<RefCell<Option<Small>>>,
+    corners: gtk4::CssProvider,
+    on_input: OnInput,
+    gliding: Rc<Cell<bool>>,
 }
 
 impl VideoSurface {
@@ -209,24 +306,108 @@ impl VideoSurface {
         let overlay = gtk4::Overlay::new();
         let area = gtk4::GLArea::new();
         area.set_auto_render(false);
-        area.set_hexpand(true);
-        area.set_vexpand(true);
-        overlay.set_child(Some(&area));
+        area.set_widget_name("video");
+        area.set_overflow(gtk4::Overflow::Hidden);
+        // Not the overlay's main child, which would size the window by where it sits.
+        overlay.add_overlay(&area);
         AREA.with(|a| *a.borrow_mut() = Some(area.clone()));
+        let corners = gtk4::CssProvider::new();
+        gtk4::style_context_add_provider_for_display(
+            &WidgetExt::display(&area),
+            &corners,
+            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+
+        let small: Rc<RefCell<Option<Small>>> = Rc::default();
+        overlay.connect_get_child_position({
+            let small = small.clone();
+            move |_, widget| {
+                let small = small.borrow();
+                let s = small.as_ref().filter(|_| widget.is::<gtk4::GLArea>())?;
+                let px = |v: f64| v.round() as i32;
+                Some(gdk::Rectangle::new(
+                    px(s.at.0),
+                    px(s.at.1),
+                    px(s.size.0),
+                    px(s.size.1),
+                ))
+            }
+        });
+        let on_input: OnInput = Rc::default();
+        let drag = gtk4::GestureDrag::new();
+        drag.connect_drag_begin({
+            let small = small.clone();
+            move |gesture, _, _| {
+                let pressed = pointer(gesture)
+                    .is_some_and(|at| small.borrow_mut().as_mut().is_some_and(|s| s.press(at)));
+                if !pressed {
+                    gesture.set_state(gtk4::EventSequenceState::Denied);
+                }
+            }
+        });
+        drag.connect_drag_update({
+            let (small, overlay, corners, on_input) = (
+                small.clone(),
+                overlay.downgrade(),
+                corners.clone(),
+                on_input.clone(),
+            );
+            move |gesture, _, _| {
+                let (Some(at), Some(overlay)) = (pointer(gesture), overlay.upgrade()) else {
+                    return;
+                };
+                let room = (f64::from(overlay.width()), f64::from(overlay.height()));
+                let moved = small.borrow_mut().as_mut().and_then(|s| {
+                    let grabbed = s.drag(at, room)?;
+                    Some((grabbed, s.at, s.radii))
+                });
+                let Some((grabbed, at, radii)) = moved else {
+                    return;
+                };
+                if grabbed {
+                    round(&corners, radii);
+                    emit(&on_input, event("grabbed", None));
+                }
+                overlay.queue_allocate();
+                emit(&on_input, event("moving", Some(at)));
+            }
+        });
+        drag.connect_drag_end({
+            let (small, on_input) = (small.clone(), on_input.clone());
+            move |_, _, _| {
+                let heard = small.borrow_mut().as_mut().and_then(|s| s.release(true));
+                if let Some(heard) = heard {
+                    emit(&on_input, heard);
+                }
+            }
+        });
+        drag.connect_cancel({
+            let (small, on_input) = (small.clone(), on_input.clone());
+            move |_, _| {
+                let heard = small.borrow_mut().as_mut().and_then(|s| s.release(false));
+                if let Some(heard) = heard {
+                    emit(&on_input, heard);
+                }
+            }
+        });
+        area.add_controller(drag);
 
         let render: Render = Rc::default();
         RENDER.with(|r| *r.borrow_mut() = Some(render.clone()));
         area.connect_render({
             let render = render.clone();
             move |area, _| {
-                if let Some(r) = render.borrow().as_ref() {
-                    let scale = area.scale_factor();
-                    r.draw(
-                        current_fbo(),
-                        area.width() * scale,
-                        area.height() * scale,
-                        true,
-                    );
+                match render.borrow().as_ref() {
+                    Some(r) => {
+                        let scale = area.scale_factor();
+                        r.draw(
+                            current_fbo(),
+                            area.width() * scale,
+                            area.height() * scale,
+                            true,
+                        );
+                    }
+                    None => clear(),
                 }
                 glib::Propagation::Stop
             }
@@ -235,6 +416,10 @@ impl VideoSurface {
             overlay,
             area,
             render,
+            small,
+            corners,
+            on_input,
+            gliding: Rc::default(),
         })
     }
 
@@ -242,44 +427,58 @@ impl VideoSurface {
         &self.overlay
     }
 
-    pub fn attach(&self, mpv: Arc<Mpv>) {
-        let start = {
-            let render = self.render.clone();
-            move |area: &gtk4::GLArea| {
-                area.make_current();
-                if let Some(e) = area.error() {
-                    return log::error!("OpenGL context: {e}");
-                }
-                let display = native_display(&area.display());
-                let gl = area.context().map(|c| {
-                    let (major, minor) = c.version();
-                    format!("{:?} {major}.{minor}", c.api())
-                });
-                log::info!("mpv render context display={display:?} gl={gl:?}");
-                match RenderContext::new(
-                    mpv.clone(),
-                    get_proc_address,
-                    std::ptr::null_mut(),
-                    display,
-                    true, // advanced control
-                    8,    // a GtkGLArea's default framebuffer is 8 bits a channel
-                ) {
-                    Ok(mut ctx) => {
-                        ctx.on_update(|| {
-                            glib::idle_add_once(update_video);
-                        });
-                        *render.borrow_mut() = Some(ctx);
-                        area.queue_render();
-                    }
-                    Err(e) => log::error!("{e}"),
-                }
+    pub fn set_page(&self, page: &impl IsA<gtk4::Widget>) {
+        self.overlay.set_child(Some(page));
+        self.area.insert_before(&self.overlay, Some(page));
+    }
+
+    /// Hears clicks and drags on the small video, for the page.
+    pub fn on_input(&self, on_input: impl Fn(Outbound) + 'static) {
+        *self.on_input.borrow_mut() = Some(Box::new(on_input));
+    }
+
+    /// Over the page in `frame`, in the page's pixels; none puts it back beneath, filling the window.
+    pub fn frame(&self, frame: Option<VideoFrame>) {
+        let next = frame.map(|frame| Small::new(&frame, self.small.borrow().as_ref()));
+        round(&self.corners, next.as_ref().map_or((0.0, 0.0), |s| s.radii));
+        let lifted = next.as_ref().is_some_and(|s| !s.hidden);
+        let gliding = next.as_ref().is_some_and(Small::gliding);
+        *self.small.borrow_mut() = next;
+        let on_top = self.area.next_sibling().is_none();
+        if let Some(page) = self.overlay.child()
+            && lifted != on_top
+        {
+            if lifted {
+                self.area.insert_after(&self.overlay, Some(&page));
+            } else {
+                self.area.insert_before(&self.overlay, Some(&page));
             }
-        };
-        if self.area.is_realized() {
-            start(&self.area);
-        } else {
-            self.area.connect_realize(start);
         }
+        self.overlay.queue_allocate();
+        self.area.queue_render();
+        if gliding && !self.gliding.replace(true) {
+            let (small, overlay, going) = (
+                self.small.clone(),
+                self.overlay.downgrade(),
+                self.gliding.clone(),
+            );
+            self.area.add_tick_callback(move |_, _| {
+                let more = small.borrow_mut().as_mut().is_some_and(Small::step);
+                if let Some(overlay) = overlay.upgrade() {
+                    overlay.queue_allocate();
+                }
+                going.set(more);
+                if more {
+                    glib::ControlFlow::Continue
+                } else {
+                    glib::ControlFlow::Break
+                }
+            });
+        }
+    }
+
+    pub fn attach(&self, mpv: Arc<Mpv>) {
+        MPV.with(|m| *m.borrow_mut() = Some(mpv));
         self.area.connect_unrealize({
             let render = self.render.clone();
             move |area| {
@@ -298,65 +497,158 @@ impl VideoSurface {
     pub fn resize(&self, _width: u32, _height: u32) {}
 }
 
-/// With no file mpv stops drawing, and the last frame would show where the page is see-through.
-pub fn clear_video() {
-    glib::idle_add_once(|| {
-        AREA.with(|a| {
-            if let Some(a) = a.borrow().as_ref() {
-                a.queue_render();
+fn make_render(area: &gtk4::GLArea, render: &Render, mpv: Arc<Mpv>) {
+    area.make_current();
+    if let Some(e) = area.error() {
+        return log::error!("OpenGL context: {e}");
+    }
+    let display = native_display(&area.display());
+    let gl = area.context().map(|c| {
+        let (major, minor) = c.version();
+        format!("{:?} {major}.{minor}", c.api())
+    });
+    log::info!("mpv render context display={display:?} gl={gl:?}");
+    match RenderContext::new(
+        mpv,
+        get_proc_address,
+        std::ptr::null_mut(),
+        display,
+        render_node(),
+        true, // advanced control
+        8,    // a GtkGLArea's default framebuffer is 8 bits a channel
+    ) {
+        Ok(mut ctx) => {
+            ctx.on_update(|| {
+                glib::idle_add_once(update_video);
+            });
+            *render.borrow_mut() = Some(ctx);
+            area.queue_render();
+        }
+        Err(e) => log::error!("{e}"),
+    }
+}
+
+/// Before a file loads, as mpv's video output needs a render context to start. None is kept
+/// while nothing plays: one sets up every hardware decoder mpv has, in video memory.
+pub fn prepare_video() {
+    LOADS.fetch_add(1, Ordering::SeqCst);
+    let area = AREA.with(|a| a.borrow().clone());
+    let render = RENDER.with(|r| r.borrow().clone());
+    let mpv = MPV.with(|m| m.borrow().clone());
+    if let (Some(area), Some(render), Some(mpv)) = (area, render, mpv)
+        && render.borrow().is_none()
+        && area.is_realized()
+    {
+        make_render(&area, &render, mpv);
+    }
+}
+
+/// Called on mpv's threads. With no file mpv stops drawing, and its last frame would show where
+/// the page is see-through.
+pub fn player_idle(idle: bool) {
+    IDLE.store(idle, Ordering::SeqCst);
+    if !idle {
+        return;
+    }
+    let loads = LOADS.load(Ordering::SeqCst);
+    glib::idle_add_once(move || {
+        let Some(area) = AREA.with(|a| a.borrow().clone()) else {
+            return;
+        };
+        area.queue_render();
+        glib::timeout_add_local_once(RELEASE_AFTER, move || {
+            if !IDLE.load(Ordering::SeqCst) || LOADS.load(Ordering::SeqCst) != loads {
+                return;
             }
-        })
+            let Some(render) = RENDER.with(|r| r.borrow().clone()) else {
+                return;
+            };
+            area.make_current();
+            if render.borrow_mut().take().is_some() {
+                log::info!("mpv render context released");
+                area.queue_render();
+            }
+        });
     });
 }
 
 pub fn mpv_options(_video: &VideoSurface) -> Vec<(&'static str, String)> {
-    vec![("vo", "libmpv".into()), ("hwdec", "auto-safe".into())]
+    let mut options = vec![("vo", "libmpv".into()), ("hwdec", "auto-safe".into())];
+    // mpv leaves it off with an FFmpeg before libavformat 63, as only some of its TLS libraries
+    // find the system's certificates there. The Flatpak runtime's does.
+    if std::path::Path::new("/.flatpak-info").exists() {
+        options.push(("tls-verify", "yes".into()));
+    } else if let Some(file) = ca_file() {
+        // The libs' FFmpeg uses Mbed TLS, which has no certificates of its own.
+        options.push(("tls-ca-file", file));
+    }
+    options
 }
 
-const INHIBIT_IDLE: u32 = 8;
+fn ca_file() -> Option<String> {
+    std::env::var("SSL_CERT_FILE")
+        .ok()
+        .into_iter()
+        .chain(
+            [
+                "/etc/ssl/certs/ca-certificates.crt",
+                "/etc/pki/tls/certs/ca-bundle.crt",
+                "/etc/ssl/ca-bundle.pem",
+                "/etc/pki/tls/cacert.pem",
+                "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+                "/etc/ssl/cert.pem",
+            ]
+            .map(String::from),
+        )
+        .find(|path| Path::new(path).is_file())
+}
 
-/// The portal's handle for the running inhibition, which closing ends.
-static AWAKE: Mutex<Option<String>> = Mutex::new(None);
+thread_local! {
+    static AWAKE: RefCell<Option<Awake>> = const { RefCell::new(None) };
+}
 
+struct Awake {
+    app: gtk4::Application,
+    window: gtk4::Window,
+    cookie: Option<u32>,
+}
+
+/// GTK holds idle off for a window of its application: through Wayland's idle
+/// inhibitor where the compositor has one, else through the desktop session.
+pub fn keep_awake_for(window: &gtk4::Window) {
+    let app = gtk4::Application::new(
+        Some("io.github.viren070.aiostreams"),
+        gio::ApplicationFlags::NON_UNIQUE,
+    );
+    if let Err(e) = app.register(None::<&gio::Cancellable>) {
+        return log::warn!("keep awake: {e}");
+    }
+    window.set_application(Some(&app));
+    AWAKE.set(Some(Awake {
+        app,
+        window: window.clone(),
+        cookie: None,
+    }));
+}
+
+/// Called on mpv's thread.
 pub fn keep_awake(on: bool) {
-    let Ok(mut held) = AWAKE.lock() else { return };
-    if on == held.is_some() {
-        return;
-    }
-    let result =
-        gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>).and_then(|bus| {
-            let call = |path: &str, interface, method, args: Option<glib::Variant>| {
-                bus.call_sync(
-                    Some("org.freedesktop.portal.Desktop"),
-                    path,
-                    interface,
-                    method,
-                    args.as_ref(),
-                    None,
-                    gio::DBusCallFlags::NONE,
-                    2000,
-                    None::<&gio::Cancellable>,
-                )
-            };
-            match held.take() {
-                Some(handle) => call(&handle, "org.freedesktop.portal.Request", "Close", None),
-                None => {
-                    let args =
-                        ("", INHIBIT_IDLE, HashMap::<String, glib::Variant>::new()).to_variant();
-                    let reply = call(
-                        "/org/freedesktop/portal/desktop",
-                        "org.freedesktop.portal.Inhibit",
-                        "Inhibit",
-                        Some(args),
-                    )?;
-                    *held = reply.child_value(0).str().map(String::from);
-                    Ok(reply)
+    glib::idle_add_once(move || {
+        AWAKE.with_borrow_mut(|awake| {
+            let Some(awake) = awake else { return };
+            match awake.cookie.take() {
+                Some(cookie) if !on => awake.app.uninhibit(cookie),
+                None if on => {
+                    awake.cookie = Some(awake.app.inhibit(
+                        Some(&awake.window),
+                        gtk4::ApplicationInhibitFlags::IDLE,
+                        Some("Playing a video"),
+                    ))
                 }
+                held => awake.cookie = held,
             }
-        });
-    if let Err(e) = result {
-        log::warn!("keep awake: {e}");
-    }
+        })
+    });
 }
 
 pub fn open_external(url: &str) {
@@ -379,6 +671,52 @@ pub fn device_name() -> String {
         .filter(|s| !s.is_empty())
         .or_else(|| std::env::var("HOSTNAME").ok())
         .unwrap_or_else(|| "Linux".into())
+}
+
+/// GNOME's clock setting where its settings portal has one, else the time locale's.
+pub fn hours24() -> Option<bool> {
+    gnome_clock().or_else(locale_clock)
+}
+
+fn gnome_clock() -> Option<bool> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>).ok()?;
+    let reply = bus
+        .call_sync(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+            "ReadOne",
+            Some(&("org.gnome.desktop.interface", "clock-format").to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            1000,
+            None::<&gio::Cancellable>,
+        )
+        .ok()?;
+    match reply.child_value(0).as_variant()?.str()? {
+        "24h" => Some(true),
+        "12h" => Some(false),
+        _ => None,
+    }
+}
+
+fn locale_clock() -> Option<bool> {
+    // SAFETY: the locale made here is freed once its time format is read.
+    unsafe {
+        let locale = libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), std::ptr::null_mut());
+        if locale.is_null() {
+            return None;
+        }
+        let format = std::ffi::CStr::from_ptr(libc::nl_langinfo_l(libc::T_FMT, locale))
+            .to_string_lossy()
+            .into_owned();
+        libc::freelocale(locale);
+        Some(
+            !["%I", "%l", "%r"]
+                .iter()
+                .any(|twelve| format.contains(twelve)),
+        )
+    }
 }
 
 /// `("2026-09-24", "21:03:04.123")`.
@@ -423,6 +761,34 @@ pub fn os_version() -> String {
     }
 }
 
+/// WebKitGTK 6 aborts when bwrap can't start its sandbox, as where AppArmor blocks user namespaces.
+/// The Flatpak's WebKit sandboxes through flatpak-spawn instead.
+pub fn check_web_sandbox() {
+    const DISABLE: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
+    if Path::new("/.flatpak-info").exists() || std::env::var_os(DISABLE).is_some() {
+        return;
+    }
+    let probe = std::process::Command::new("bwrap")
+        .args([
+            "--ro-bind",
+            "/",
+            "/",
+            "--unshare-pid",
+            "--unshare-uts",
+            "true",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output();
+    let reason = match probe {
+        Ok(out) if out.status.success() => return,
+        Ok(out) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        Err(e) => e.to_string(),
+    };
+    log::warn!("web sandbox off, bwrap failed: {reason}");
+    // SAFETY: set before the web view starts, which is what reads it.
+    unsafe { std::env::set_var(DISABLE, "1") };
+}
+
 pub fn libmpv_candidates() -> Vec<PathBuf> {
     let mut paths = Vec::new();
     if let Ok(p) = std::env::var("AIOSTREAMS_LIBMPV") {
@@ -433,6 +799,14 @@ pub fn libmpv_candidates() -> Vec<PathBuf> {
         .and_then(|e| e.parent().map(PathBuf::from))
     {
         paths.push(dir.join("libmpv.so.2"));
+    }
+    if cfg!(debug_assertions) {
+        paths.push(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../vendor")
+                .join(format!("linux-{}", std::env::consts::ARCH))
+                .join("libmpv.so.2"),
+        );
     }
     for dir in [
         "/app/lib",

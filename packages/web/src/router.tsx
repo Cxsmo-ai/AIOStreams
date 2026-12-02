@@ -8,22 +8,35 @@ import {
   createRouter,
   Outlet,
 } from '@tanstack/react-router';
-import { PageMessage, WebLayout } from './components/layout';
+import { PageMessage } from './components/shell/page';
+import { WebLayout } from './components/shell/layout';
+import type { PageView } from './components/shell/page-stack';
 import { navigate, setNavigator, to } from './lib/paths';
 import { lastCatalog } from './lib/settings';
-import { DiscoverIndex, DiscoverPage } from './pages/discover';
-import { FavouritesPage } from './pages/favourites';
-import { CalendarPage } from './pages/calendar';
-import { SearchPage } from './pages/search';
-import { ItemPage } from './pages/item';
-import { PersonPage } from './pages/person';
-import { HistoryPage } from './pages/history';
-import { DownloadsPage } from './pages/downloads';
-import { PlayerPage } from './pages/player';
-import { TrailerPage } from './pages/trailer';
+import { openStartPage } from './lib/start-page';
+import { HomePage } from './app/home/page';
+import { DiscoverIndex, DiscoverPage } from './app/discover/page';
+import { FavouritesPage } from './app/favourites/page';
+import { CalendarPage } from './app/calendar/page';
+import { LiveTvPage } from './app/live-tv/page';
+import { SearchPage } from './app/search/page';
+import { ItemPage } from './app/item/page';
+import { PersonPage } from './app/person/page';
+import { HistoryPage } from './app/history/page';
+import { DownloadsPage } from './app/downloads/page';
+import { openPlayback } from './lib/playback/session';
+import { endNowPlaying } from './lib/playback/now-playing';
+import { TrailerPage } from './app/trailer/page';
 import { Button } from '@aiostreams/ui/button';
 import { LuffyError } from '@aiostreams/ui/shared/luffy-error';
-import { SettingsPage } from './pages/settings';
+import { SettingsPage } from './app/settings/page';
+
+declare module '@tanstack/react-router' {
+  interface StaticDataRouteOption {
+    /** What the layout shows for each of the route's history entries, rather than its outlet. */
+    page?: PageView;
+  }
+}
 
 const rootRoute = createRootRoute({ component: Outlet });
 
@@ -33,23 +46,22 @@ const shellRoute = createRoute({
   component: WebLayout,
 });
 
-// The layout renders the home page itself, to keep it while others are open.
 const homeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/',
-  component: () => null,
+  staticData: { page: () => <HomePage /> },
 });
 
 const historyRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/history',
-  component: HistoryPage,
+  staticData: { page: () => <HistoryPage /> },
 });
 
 const downloadsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/downloads',
-  component: DownloadsPage,
+  staticData: { page: () => <DownloadsPage /> },
 });
 
 const favouritesRoute = createRoute({
@@ -58,13 +70,24 @@ const favouritesRoute = createRoute({
   validateSearch: (search: Record<string, unknown>) => ({
     kind: search.kind == null ? undefined : String(search.kind),
   }),
-  component: FavouritesRouteView,
+  staticData: {
+    page: ({ search }) => <FavouritesPage kind={search.kind} />,
+  },
 });
 
-function FavouritesRouteView(): React.ReactElement {
-  const { kind } = favouritesRoute.useSearch();
-  return <FavouritesPage kind={kind} />;
-}
+const liveRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/live',
+  validateSearch: (search: Record<string, unknown>) => ({
+    group: search.group == null ? undefined : String(search.group),
+    view: search.view == null ? undefined : String(search.view),
+  }),
+  staticData: {
+    page: ({ search }) => (
+      <LiveTvPage group={search.group} view={search.view} />
+    ),
+  },
+});
 
 const calendarRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -72,32 +95,24 @@ const calendarRoute = createRoute({
   validateSearch: (search: Record<string, unknown>) => ({
     month: search.month == null ? undefined : String(search.month),
   }),
-  component: CalendarRouteView,
+  staticData: {
+    page: ({ search }) => <CalendarPage month={search.month} />,
+  },
 });
-
-function CalendarRouteView(): React.ReactElement {
-  const { month } = calendarRoute.useSearch();
-  return <CalendarPage month={month} />;
-}
 
 const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/settings',
   validateSearch: (search: Record<string, unknown>) => ({
     tab: search.tab == null ? '' : String(search.tab),
+    for: search.for == null ? '' : String(search.for),
   }),
-  component: SettingsRouteView,
+  staticData: {
+    page: ({ search }) => (
+      <SettingsPage tab={search.tab ?? ''} who={search.for ?? ''} />
+    ),
+  },
 });
-
-function SettingsRouteView(): React.ReactElement {
-  const { tab } = settingsRoute.useSearch();
-  return (
-    <SettingsPage
-      tab={tab}
-      onTabChange={(next) => navigate(to.settings(next), { replace: true })}
-    />
-  );
-}
 
 const searchRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -105,18 +120,17 @@ const searchRoute = createRoute({
   validateSearch: (search: Record<string, unknown>) => ({
     q: search.q == null ? '' : String(search.q),
   }),
-  component: SearchRouteView,
+  staticData: {
+    page: ({ search }) => <SearchPage initialTerm={search.q ?? ''} />,
+  },
 });
-
-function SearchRouteView(): React.ReactElement {
-  const { q } = searchRoute.useSearch();
-  return <SearchPage initialTerm={q} />;
-}
 
 const discoverIndexRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/discover',
-  component: () => <DiscoverIndex lastViewId={lastCatalog()} />,
+  staticData: {
+    page: () => <DiscoverIndex lastViewId={lastCatalog()} />,
+  },
 });
 
 const discoverRoute = createRoute({
@@ -126,28 +140,31 @@ const discoverRoute = createRoute({
     genre: search.genre == null ? undefined : String(search.genre),
     kind: search.kind == null ? undefined : String(search.kind),
   }),
-  component: DiscoverRouteView,
+  staticData: {
+    page: ({ params, search }) => (
+      <DiscoverPage
+        viewId={params.viewId}
+        genre={search.genre}
+        kind={search.kind}
+      />
+    ),
+  },
 });
-
-function DiscoverRouteView(): React.ReactElement {
-  const { viewId } = discoverRoute.useParams();
-  const { genre, kind } = discoverRoute.useSearch();
-  return <DiscoverPage viewId={viewId} genre={genre} kind={kind} />;
-}
 
 /** Where catalogs used to live. */
 const libraryRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/library/$viewId',
-  component: LibraryRouteView,
+  staticData: {
+    page: ({ params }) => <LibraryRedirect viewId={params.viewId} />,
+  },
 });
 
-function LibraryRouteView(): React.ReactElement {
-  const { viewId } = libraryRoute.useParams();
+function LibraryRedirect({ viewId }: { viewId: string }): null {
   React.useEffect(() => {
     navigate(to.discover(viewId), { replace: true });
   }, [viewId]);
-  return <></>;
+  return null;
 }
 
 const itemRoute = createRoute({
@@ -157,34 +174,28 @@ const itemRoute = createRoute({
     season: search.season == null ? undefined : String(search.season),
     episode: search.episode == null ? undefined : String(search.episode),
     pick: search.pick == null ? undefined : String(search.pick),
+    playlist: search.playlist == null ? undefined : String(search.playlist),
   }),
-  component: ItemRouteView,
+  staticData: {
+    page: ({ params, search }) => (
+      <ItemPage
+        itemId={params.itemId}
+        seasonId={search.season}
+        episodeId={search.episode}
+        pickId={search.pick}
+        playlistId={search.playlist}
+      />
+    ),
+  },
 });
-
-function ItemRouteView(): React.ReactElement {
-  const { itemId } = itemRoute.useParams();
-  const { season, episode, pick } = itemRoute.useSearch();
-  return (
-    <ItemPage
-      key={itemId}
-      itemId={itemId}
-      seasonId={season}
-      episodeId={episode}
-      pickId={pick}
-    />
-  );
-}
 
 const personRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/person/$personId',
-  component: PersonRouteView,
+  staticData: {
+    page: ({ params }) => <PersonPage personId={params.personId} />,
+  },
 });
-
-function PersonRouteView(): React.ReactElement {
-  const { personId } = personRoute.useParams();
-  return <PersonPage key={personId} personId={personId} />;
-}
 
 const playRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -192,6 +203,7 @@ const playRoute = createRoute({
   validateSearch: (search: Record<string, unknown>) => ({
     source: search.source == null ? '' : String(search.source),
     start: Number(search.start) || 0,
+    playlist: search.playlist == null ? undefined : String(search.playlist),
   }),
   component: PlayRouteView,
 });
@@ -208,22 +220,21 @@ const trailerRoute = createRoute({
 function TrailerRouteView(): React.ReactElement {
   const { itemId } = trailerRoute.useParams();
   const { trailer } = trailerRoute.useSearch();
+  // Here, not in the page, which each trailer remounts.
+  React.useEffect(() => endNowPlaying, []);
   return (
     <TrailerPage key={`${itemId}|${trailer}`} itemId={itemId} index={trailer} />
   );
 }
 
-function PlayRouteView(): React.ReactElement {
+/** The layout draws the player, which plays on in the mini player after its page closes. */
+function PlayRouteView(): null {
   const { itemId } = playRoute.useParams();
-  const { source, start } = playRoute.useSearch();
-  return (
-    <PlayerPage
-      key={`${itemId}|${source}`}
-      itemId={itemId}
-      sourceId={source}
-      startMs={start}
-    />
-  );
+  const { source, start, playlist } = playRoute.useSearch();
+  React.useLayoutEffect(() => {
+    openPlayback({ itemId, sourceId: source, startMs: start, playlist });
+  }, [itemId, source, start, playlist]);
+  return null;
 }
 
 const routeTree = rootRoute.addChildren([
@@ -232,6 +243,7 @@ const routeTree = rootRoute.addChildren([
     historyRoute,
     downloadsRoute,
     favouritesRoute,
+    liveRoute,
     calendarRoute,
     settingsRoute,
     searchRoute,
@@ -263,6 +275,8 @@ function NotFoundPage(): React.ReactElement {
     </PageMessage>
   );
 }
+
+openStartPage();
 
 export const webRouter = createRouter({
   routeTree,
