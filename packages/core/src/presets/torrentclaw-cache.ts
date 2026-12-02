@@ -11,6 +11,7 @@ export type TorrentClawStreamShape = {
   url?: string | null;
   infoHash?: string | null;
   externalUrl?: string | null;
+  nzbUrl?: string | null;
   type?: string | null;
   behaviorHints?: Record<string, unknown>;
 };
@@ -27,9 +28,23 @@ export function filterTorrentClawStreamsForExposure<
 
   return streams.filter((stream) => {
     const magnetUrl = /^magnet:/i.test(String(stream.url || '').trim());
-    const hashOnly = Boolean(stream.infoHash) && !stream.url && !stream.externalUrl;
+    const hashOnly =
+      Boolean(stream.infoHash) && !stream.url && !stream.externalUrl;
     return !magnetUrl && !hashOnly;
   });
+}
+
+/** NZB-only Usenet streams are valid inputs to AIOStreams' Usenet pipeline. */
+export function hasTorrentClawPlayableStream(
+  streams: TorrentClawStreamShape[]
+): boolean {
+  return streams.some(
+    (stream) =>
+      Boolean(stream.url?.trim()) ||
+      Boolean(stream.infoHash?.trim()) ||
+      Boolean(stream.externalUrl?.trim()) ||
+      Boolean(stream.nzbUrl?.trim())
+  );
 }
 
 /**
@@ -96,7 +111,16 @@ export function filterTorrentClawPlaybackActions<
   T extends TorrentClawStreamShape,
 >(streams: T[], playback: TorrentClawPlaybackOptions): T[] {
   return streams.filter((stream) => {
-    if (stream.url || stream.infoHash) return true;
+    // A Usenet result may be represented by an NZB URL without a media URL or
+    // torrent hash. Keep that candidate so AIOStreams can route it through its
+    // native Usenet provider or an explicitly selected debrid resolver.
+    if (
+      stream.url?.trim() ||
+      stream.infoHash?.trim() ||
+      stream.nzbUrl?.trim()
+    ) {
+      return true;
+    }
     if (isWatchInBrowser(stream)) return playback.watchInBrowser === true;
     if (isDownloadAction(stream)) return playback.downloadActions !== false;
     if (isUnavailableNotice(stream))

@@ -177,6 +177,24 @@ export function getPlayableDeepbridFinderIdentities(
   return identities;
 }
 
+/** Select external NZB streams for Deepbrid without depending on indexer names.
+ * This deliberately includes TorrentClaw and newly added indexer presets, but
+ * never resubmits Finder-owned streams or a matching NZB already playable via
+ * Deepbrid. */
+export function getExternalDeepbridNzbCandidates(
+  streams: ParsedStream[],
+  finderIdentities: Set<string>
+): ParsedStream[] {
+  return streams.filter(
+    (stream) =>
+      !!stream.nzbUrl &&
+      stream.service?.id !== constants.DEEPBRID_SERVICE &&
+      stream.indexer !== constants.DEEPBRID_SERVICE &&
+      stream.addon.identifier !== 'deepbrid-usenet' &&
+      !isAlreadyResolvedByDeepbridFinder(stream, finderIdentities)
+  );
+}
+
 /**
  * Resolve external indexer NZBs through Deepbrid once, centrally, after all
  * indexer addons have been scraped. The Deepbrid Usenet instance must
@@ -199,13 +217,9 @@ export async function resolveGlobalDeepbridNzbs(
 
   const finderIdentities = getPlayableDeepbridFinderIdentities(streams);
 
-  const candidates = streams.filter(
-    (stream) =>
-      !!stream.nzbUrl &&
-      stream.service?.id !== constants.DEEPBRID_SERVICE &&
-      stream.indexer !== constants.DEEPBRID_SERVICE &&
-      stream.addon.identifier !== 'deepbrid-usenet' &&
-      !isAlreadyResolvedByDeepbridFinder(stream, finderIdentities)
+  const candidates = getExternalDeepbridNzbCandidates(
+    streams,
+    finderIdentities
   );
   const candidatesByPreset = candidates.reduce<Record<string, number>>(
     (counts, stream) => {

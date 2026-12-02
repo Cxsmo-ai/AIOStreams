@@ -145,7 +145,7 @@ test('Deepbrid addon requires the global service credential', () => {
   );
 });
 
-test('Deepbrid mode accepts direct, indexer, and combined operation', () => {
+test('Deepbrid mode accepts direct Finder, external-only, and combined operation', () => {
   const base = { services: [], apiKey: 'x'.repeat(32) };
   assert.equal(DeepbridUsenetConfigSchema.parse(base).mode, 'direct');
   for (const mode of ['direct', 'indexer', 'both'] as const) {
@@ -159,7 +159,7 @@ test('Deepbrid mode accepts direct, indexer, and combined operation', () => {
   );
 });
 
-test('external-indexer mode never searches Deepbrid Finder', async () => {
+test('external-only mode never searches Deepbrid Finder', async () => {
   class IndexerModeAddon extends DeepbridUsenetAddon {
     protected override get needsSearchMetadata() {
       return false;

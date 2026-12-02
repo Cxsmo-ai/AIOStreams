@@ -6,6 +6,7 @@ import {
   formatGlobalDeepbridName,
   getPlayableDeepbridFinderIdentities,
   getDeepbridFinderIdentities,
+  getExternalDeepbridNzbCandidates,
   hasExternalDeepbridSelection,
   hasTorrentClawAutoWrapAddon,
   isAlreadyResolvedByDeepbridFinder,
@@ -49,9 +50,7 @@ test('maps Deepbrid responses back to external indexers by NZB URL after hash re
     nzbUrl: sourceUrl,
     indexer: 'altHUB',
   });
-  const originalsBySourceHash = new Map([
-    [hashNzbUrl(sourceUrl), [original]],
-  ]);
+  const originalsBySourceHash = new Map([[hashNzbUrl(sourceUrl), [original]]]);
 
   const mapped = originalsForResolvedNzb(
     {
@@ -124,8 +123,15 @@ test('global resolution requires the enabled Deepbrid external-indexer mode', ()
     hasExternalDeepbridSelection([configured('indexer', true)]),
     true
   );
+  assert.equal(
+    hasExternalDeepbridSelection([configured('indexer', false)]),
+    false
+  );
   assert.equal(hasExternalDeepbridSelection([configured('both', true)]), true);
-  assert.equal(hasExternalDeepbridSelection([configured('direct', true)]), false);
+  assert.equal(
+    hasExternalDeepbridSelection([configured('direct', true)]),
+    false
+  );
   assert.equal(
     hasExternalDeepbridSelection([configured('indexer', false)]),
     false
@@ -135,6 +141,24 @@ test('global resolution requires the enabled Deepbrid external-indexer mode', ()
     false
   );
   assert.equal(hasExternalDeepbridSelection([addon('unrelated')]), false);
+});
+
+test('external Deepbrid candidate selection accepts NZBs from every configured indexer family', () => {
+  const sources = [
+    'torrentclaw',
+    'newshosting-indexer',
+    'easynews-search',
+    'newznab',
+    'unarr-indexer',
+    'custom-indexer',
+  ].map((id) =>
+    stream(`${id}-nzb`, id, { nzbUrl: `https://idx.example/${id}.nzb` })
+  );
+
+  assert.deepEqual(
+    getExternalDeepbridNzbCandidates(sources, new Set()).map((item) => item.id),
+    sources.map((item) => item.id)
+  );
 });
 
 test('only playable Deepbrid Finder results suppress matching external NZBs', () => {

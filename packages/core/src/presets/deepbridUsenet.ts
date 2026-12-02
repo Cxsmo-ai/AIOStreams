@@ -201,12 +201,12 @@ export class DeepbridUsenetPreset extends BuiltinAddonPreset {
         id: 'mode',
         name: 'Deepbrid Mode',
         description:
-          'Direct keeps playable Deepbrid Finder results. Indexer passes Finder NZB files through selected Usenet services when the Finder API provides NZB URLs. Both keeps Finder playback and enables that optional handoff; other configured indexer addons continue through their own service routing.',
+          'Direct uses Deepbrid Finder. External Usenet Only disables Finder; enable Resolve External Indexers to route NZBs from configured indexer addons through Deepbrid. Native AIO Usenet remains available. Both combines Finder and optional external indexers.',
         type: 'select',
         default: 'direct',
         options: [
           { label: 'Direct Resolve', value: 'direct' },
-          { label: 'Indexer Only', value: 'indexer' },
+          { label: 'External Usenet Only (Finder Off)', value: 'indexer' },
           { label: 'Both (Finder + External Usenet)', value: 'both' },
         ],
       },
@@ -236,7 +236,7 @@ export class DeepbridUsenetPreset extends BuiltinAddonPreset {
         id: 'resolveExternalIndexers',
         name: 'Resolve External Indexers with Deepbrid',
         description:
-          'Enable Deepbrid for NZBs supplied to this addon pipeline. For other indexer addons, select Deepbrid under each addon’s Usenet services. Finder results are direct playable files; the current Finder API does not provide an NZB URL to send to another service.',
+          'In External Usenet Only or Both mode, enable this to resolve eligible NZBs from configured external indexer addons through Deepbrid. Other selected Usenet providers, including native AIO Usenet, remain available. Finder results are handled separately and are not sent through this external-NZB resolver.',
         type: 'boolean',
         default: false,
       },
@@ -364,6 +364,7 @@ export class DeepbridUsenetPreset extends BuiltinAddonPreset {
   ): Promise<Addon[]> {
     const mode = options.mode ?? 'direct';
     const resolveExternalIndexers = options.resolveExternalIndexers === true;
+    const effectiveOptions = { ...options, resolveExternalIndexers };
     const deepbridService = userData.services?.find(
       (service) =>
         service.id === constants.DEEPBRID_SERVICE && service.enabled !== false
@@ -406,7 +407,7 @@ export class DeepbridUsenetPreset extends BuiltinAddonPreset {
         resources: options.resources || undefined,
         mediaTypes: options.mediaTypes || [],
         timeout: withInternalTimeoutMargin(options.timeout, config.timeout),
-        preset: { id: '', type: this.METADATA.ID, options },
+        preset: { id: '', type: this.METADATA.ID, options: effectiveOptions },
         formatPassthrough: deepbridUsenetFormatPassthrough(formatting),
         resultPassthrough: options.resultPassthrough ?? false,
         pinPosition: options.pinPosition || undefined,

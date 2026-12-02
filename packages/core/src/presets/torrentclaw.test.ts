@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   filterTorrentClawPlaybackActions,
   filterTorrentClawStreamsForExposure,
+  hasTorrentClawPlayableStream,
   getTorrentClawCachedStatus,
   getTorrentClawSource,
   type TorrentClawStreamShape,
@@ -104,6 +105,27 @@ test('keeps provider-resolved playback and cache-on-play links visible', () => {
   assert.deepEqual(
     filterTorrentClawStreamsForExposure([resolved, action], false),
     [resolved, action]
+  );
+});
+
+test('keeps NZB-only TorrentClaw Usenet candidates for downstream provider routing', () => {
+  const usenet: TorrentClawStreamShape = {
+    type: 'stremio-usenet',
+    nzbUrl: 'https://indexer.example/nzb?id=fixture',
+    name: 'Example Usenet release',
+  };
+
+  assert.deepEqual(
+    filterTorrentClawPlaybackActions([usenet], { downloadActions: false }),
+    [usenet]
+  );
+  assert.deepEqual(filterTorrentClawStreamsForExposure([usenet], false), [
+    usenet,
+  ]);
+  assert.equal(hasTorrentClawPlayableStream([usenet]), true);
+  assert.equal(
+    hasTorrentClawPlayableStream([{ type: 'stremio-usenet', nzbUrl: '  ' }]),
+    false
   );
 });
 

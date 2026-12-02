@@ -30,6 +30,7 @@ import {
 import {
   filterTorrentClawPlaybackActions,
   filterTorrentClawStreamsForExposure,
+  hasTorrentClawPlayableStream,
   getTorrentClawCachedStatus,
   getTorrentClawSource,
   streamText,
@@ -361,9 +362,7 @@ function numberInRange(
 }
 
 function hasPlayableStream(streams: Stream[]): boolean {
-  return streams.some((stream) =>
-    Boolean(stream.url || stream.infoHash || stream.externalUrl)
-  );
+  return hasTorrentClawPlayableStream(streams);
 }
 
 export function mergeTorrentClawStreams(
@@ -375,6 +374,7 @@ export function mergeTorrentClawStreams(
     const key =
       (stream.infoHash && `hash:${stream.infoHash.toLowerCase()}`) ||
       stream.url ||
+      stream.nzbUrl ||
       stream.externalUrl ||
       `${stream.name || ''}\n${stream.title || ''}\n${stream.description || ''}`;
     if (seen.has(key)) return false;
@@ -1193,7 +1193,7 @@ export class TorrentClawPreset extends Preset {
         appConfig.http.defaultUserAgent,
       SUPPORTED_SERVICES: supportedServices,
       DESCRIPTION:
-        'AI-verified torrent and debrid streams with quality scores, TrueSpec indicators, and automatic metadata-ID repair.',
+        'AI-verified torrent, Usenet, and provider streams with quality scores, TrueSpec indicators, and automatic metadata-ID repair.',
       OPTIONS: options,
       SUPPORTED_STREAM_TYPES: [
         constants.P2P_STREAM_TYPE,
@@ -1251,13 +1251,11 @@ export class TorrentClawPreset extends Preset {
     const original = filterTorrentClawPlaybackActions(
       [...enrichedStreams, ...apiStreams],
       playback
-    )
-      .filter((stream) => stream.type !== constants.STREMIO_USENET_STREAM_TYPE)
-      .filter(
-        (stream) =>
-          options.safety?.hideUnsafe !== true ||
-          !isUnsafeTorrentClawStream(stream)
-      );
+    ).filter(
+      (stream) =>
+        options.safety?.hideUnsafe !== true ||
+        !isUnsafeTorrentClawStream(stream)
+    );
     const expose = (items: Stream[]) =>
       filterTorrentClawStreamsForExposure(items, addon.serviceWrapped === true);
 

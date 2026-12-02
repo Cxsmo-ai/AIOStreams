@@ -33,17 +33,31 @@ test('subtitle converter toggle is exposed and defaults off', () => {
 });
 
 test('subtitle converter toggle survives Deepbrid addon generation', async () => {
-  const [addon] = await DeepbridUsenetPreset.generateAddons(
-    deepbridUserData,
-    {
-      name: 'Deepbrid Usenet',
-      convertSubtitlesToWebVtt: true,
-    }
-  );
+  const [addon] = await DeepbridUsenetPreset.generateAddons(deepbridUserData, {
+    name: 'Deepbrid Usenet',
+    convertSubtitlesToWebVtt: true,
+  });
 
   assert.ok(addon);
   assert.equal(addon.identifier, 'deepbrid-usenet');
   assert.equal(addon.preset.options.convertSubtitlesToWebVtt, true);
+});
+
+test('Deepbrid labels existing indexer mode as external-only with Finder off', async () => {
+  const modeOption = DeepbridUsenetPreset.METADATA.OPTIONS.find(
+    (item) => item.id === 'mode'
+  );
+  assert.ok(modeOption);
+  assert.ok(modeOption.options?.some((option) => option.value === 'indexer'));
+
+  const [addon] = await DeepbridUsenetPreset.generateAddons(deepbridUserData, {
+    name: 'Deepbrid Usenet',
+    mode: 'indexer',
+    resolveExternalIndexers: true,
+  });
+  assert.ok(addon);
+  assert.equal(addon.preset.options.mode, 'indexer');
+  assert.equal(addon.preset.options.resolveExternalIndexers, true);
 });
 
 test('Deepbrid Finder limit options default to zero and accept unlimited', async () => {
