@@ -76,7 +76,7 @@ function isMigrationApplied(
   if (applied.get(migration.id) === migration.name) return true;
   return (
     ((migration.id >= 900012 && migration.id <= 900040) ||
-      (migration.id >= 900043 && migration.id <= 900044)) &&
+      (migration.id >= 900043 && migration.id <= 900052)) &&
     [...applied.values()].includes(migration.name)
   );
 }

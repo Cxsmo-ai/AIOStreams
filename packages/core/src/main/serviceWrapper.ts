@@ -6,6 +6,8 @@ import {
   getSimpleTextHash,
   encryptString,
   BuiltinServiceId,
+  toUrlSafeBase64,
+  usesCapability,
 } from '../utils/index.js';
 import { layerMediaInfo } from '../media-info/apply.js';
 import {
@@ -21,6 +23,7 @@ import {
   hashNzbUrl,
   getTorboxRouteConfig,
   getDeepbridPreCacheOptions,
+  encodeQbittorrentCredential,
 } from '../debrid/index.js';
 import { processTorrents, processNZBs } from '../builtins/utils/debrid.js';
 import { StreamContext } from '../streams/context.js';
@@ -469,10 +472,9 @@ export async function resolveServiceWrappedStreams(
     return { streams: otherStreams, errors, hasNewStreams: false };
   }
 
-  // Let the concrete service adapters decide through `capabilities.torrents`.
-  // This keeps every enabled torrent-capable provider eligible (including
-  // Deepbrid) without a stale deny-list as providers are added or changed.
-  const torrentServices = debridServices;
+  const torrentServices = debridServices.filter((s) =>
+    usesCapability(s, 'torrents')
+  );
 
   // Reconstruct Torrent[] from wrapped external P2P AND reconfigure streams
   const allTorrentSourceStreams = [...wrappedP2PStreams, ...reconfigureStreams];
@@ -608,6 +610,7 @@ function buildDebridServices(
               ? credential
               : JSON.stringify(credential),
           ...deepbridOptions,
+          capabilities: service.capabilities,
         });
       }
     } catch (error) {
@@ -646,7 +649,7 @@ function buildAndDeduplicateTorrents(streams: ParsedStream[]): Torrent[] {
   const seenHashes = new Set<string>();
   const uniqueTorrents: Torrent[] = [];
   for (const torrent of torrents) {
-    if (!seenHashes.has(torrent.hash)) {
+    if (torrent.hash && !seenHashes.has(torrent.hash)) {
       seenHashes.add(torrent.hash);
       uniqueTorrents.push(torrent);
     }
@@ -723,7 +726,7 @@ async function buildDebridStreams(
       : undefined;
 
     // Find ALL original ParsedStreams this result came from (by infoHash).
-    const originals = p2pByHash.get(result.hash) ?? [];
+    const originals = (result.hash && p2pByHash.get(result.hash)) || [];
     const isPrivate = result.private;
 
     // If no originals found (shouldn't happen), create a minimal fallback
@@ -755,7 +758,7 @@ async function buildDebridStreams(
       let url: string | undefined;
       if (
         result.service &&
-        result.service.id !== 'stremio_nntp' &&
+        result.service.id !== 'nntp' &&
         encryptedStoreAuth &&
         fileInfo
       ) {
@@ -919,21 +922,29 @@ async function buildDebridStreams(
  */
 export function getServiceCredential(service: {
   id: string;
-  credentials?: Record<string, string>;
+  credentials?: Record<string, string | boolean>;
 }): string | undefined {
   const creds = service.credentials;
   if (!creds) return undefined;
+  const text = (key: string) =>
+    typeof creds[key] === 'string' ? creds[key] : undefined;
 
   // Only need to handle torrent-based services.
   switch (service.id) {
     case constants.SEEDR_SERVICE:
-      return creds.encodedToken;
+      return text('encodedToken');
     case constants.PIKPAK_SERVICE:
       return JSON.stringify({
         email: creds.email,
         password: creds.password,
       });
+    case constants.AIOSTREAMS_SERVICE:
+      return toUrlSafeBase64(
+        JSON.stringify({ aiostreamsAuth: creds.aiostreamsAuth })
+      );
+    case constants.QBITTORRENT_SERVICE:
+      return encodeQbittorrentCredential(creds);
     default:
-      return creds.apiKey;
+      return text('apiKey');
   }
 }

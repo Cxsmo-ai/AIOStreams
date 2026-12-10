@@ -199,7 +199,7 @@ async function deepbridClientForProfile(
     (entry) => entry.id === constants.DEEPBRID_SERVICE
   );
   const apiKey = service?.credentials.apiKey;
-  if (!apiKey) {
+  if (typeof apiKey !== 'string' || !apiKey) {
     throw new APIError(
       constants.ErrorCode.BAD_REQUEST,
       undefined,

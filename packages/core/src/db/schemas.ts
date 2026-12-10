@@ -55,7 +55,10 @@ function formatterTemplate() {
   });
 }
 
-const ServiceIds = z.enum(constants.SERVICES);
+const ServiceIds = z.preprocess(
+  (id) => (typeof id === 'string' && constants.LEGACY_SERVICE_IDS[id]) || id,
+  z.enum(constants.SERVICES)
+);
 
 const Resolutions = z.enum(constants.RESOLUTIONS);
 
@@ -95,6 +98,15 @@ const Languages = z.enum(constants.LANGUAGES);
 export const FormatterTemplateShape = z.object({
   name: formatterTemplate(),
   description: formatterTemplate(),
+});
+
+/** Something applied from elsewhere, with what the user said about its updates. */
+const AppliedEntry = z.object({
+  id: z.string(),
+  version: z.string(),
+  url: z.string().optional(),
+  dismissedVersion: z.string().optional(), // dismissed update notification up to this version
+  ignored: z.boolean().optional(), // permanently ignore all future update notifications
 });
 
 const Formatter = z.object({
@@ -319,6 +331,14 @@ const BitrateFilterOptions = z.object({
   resolution: z.partialRecord(Resolutions, SizeFilter).optional(),
 });
 
+/** Only false turns a service capability off. */
+export const ServiceCapabilityToggles = z.partialRecord(
+  z.enum(constants.SERVICE_CAPABILITIES),
+  z.boolean()
+);
+
+export type ServiceCapabilityToggles = z.infer<typeof ServiceCapabilityToggles>;
+
 const ServiceSchema = z.preprocess(
   (value) => {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -360,6 +380,7 @@ const ServiceSchema = z.preprocess(
     id: ServiceIds,
     enabled: z.boolean().optional(),
     credentials: z.record(z.string().min(1), z.string()),
+    capabilities: ServiceCapabilityToggles.optional(),
   })
 );
 
@@ -804,16 +825,10 @@ export const UserDataSchema = z.object({
   addonLogo: z.string().url().optional(),
   addonBackground: z.string().url().optional(),
   addonDescription: z.string().min(1).optional(),
-  appliedTemplates: z
-    .array(
-      z.object({
-        id: z.string(),
-        version: z.string(),
-        url: z.string().optional(),
-        dismissedVersion: z.string().optional(), // dismissed update notification up to this version
-        ignored: z.boolean().optional(), // permanently ignore all future update notifications
-      })
-    )
+  appliedTemplates: z.array(AppliedEntry).optional(),
+  /** Community formatters installed as saved formatters, for their updates. */
+  appliedFormatters: z
+    .array(AppliedEntry.extend({ saved: z.string() }))
     .optional(),
   excludedResolutions: z.array(Resolutions).optional(),
   includedResolutions: z.array(Resolutions).optional(),
@@ -1260,7 +1275,7 @@ const ManifestExtraSchema = z.object({
   options: z.array(z.string().or(z.null())).or(z.null()).optional(),
   optionsLimit: z.number().min(1).optional(),
 });
-const ManifestCatalogSchema = z.object({
+const ManifestCatalogSchema = z.looseObject({
   type: z.string(),
   id: z.string().min(1),
   name: z.string().min(1),
@@ -1479,6 +1494,8 @@ export const ParsedFileSchema = z.object({
   audioTracks: z.array(MediaTrackSchema).optional(),
   subtitleTracks: z.array(MediaTrackSchema).optional(),
   videoIndex: z.number().int().nonnegative().optional(),
+  dvProfile: z.number().int().nonnegative().optional(),
+  dvCompatibilityId: z.number().int().nonnegative().optional(),
   subbed: z.boolean().optional(),
   dubbed: z.boolean().optional(),
   title: z.string().optional(),
@@ -1562,7 +1579,7 @@ export const ParsedStreamSchema = z.object({
   folderName: z.string().optional(),
   service: z
     .object({
-      id: z.enum(constants.SERVICES),
+      id: ServiceIds,
       cached: z.boolean(),
     })
     .optional(),
@@ -1892,7 +1909,7 @@ export const AIOStream = StreamSchema.extend({
       folderName: z.string().optional(),
       service: z
         .object({
-          id: z.enum(constants.SERVICES),
+          id: ServiceIds,
           cached: z.boolean(),
         })
         .optional(),
@@ -2031,10 +2048,10 @@ const StatusResponseSchema = z.object({
     alternateDesign: z.boolean(),
     protected: z.boolean(),
     community: z.object({
-      formatters: z.enum(['off', 'open', 'approval']),
-      templates: z.enum(['off', 'open', 'approval']),
-      minAccountAge: z.number(),
+      url: z.string().nullable(),
     }),
+    /** Read by the community site to confirm who runs a listed instance. */
+    communityListing: z.string().optional(),
     oidc: z.object({
       enabled: z.boolean(),
       buttonLabel: z.string(),
@@ -2109,8 +2126,10 @@ const StatusResponseSchema = z.object({
         id: z.enum(constants.SERVICES),
         name: z.string(),
         shortName: z.string(),
+        capabilities: z.array(z.enum(constants.SERVICE_CAPABILITIES)),
         knownNames: z.array(z.string()),
         signUpText: z.string(),
+        disabled: z.string().optional(),
         credentials: z.array(OptionDefinition),
       })
     ),

@@ -12,6 +12,7 @@ export * from './aiostreams.js';
 export * from './deepbrid.js';
 export * from './deepbrid-config.js';
 export * from './service-failure-isolation.js';
+export * from './qbittorrent/index.js';
 
 import {
   appConfig,
@@ -35,11 +36,12 @@ import {
 import { StremThruPreset } from '../presets/stremthru.js';
 import { NzbDAVService } from './nzbdav.js';
 import { AltmountService } from './altmount.js';
-import { StremioNNTPService } from './stremio-nntp.js';
+import { NntpService } from './nntp.js';
 import { EasynewsService } from './easynews.js';
-import { NativeUsenetService } from './aiostreams.js';
+import { NativeService } from './aiostreams.js';
 import { DeepbridService } from './deepbrid.js';
 import { isolateDebridService } from './service-failure-isolation.js';
+import { QbittorrentService } from './qbittorrent/service.js';
 
 export function getDebridService(
   serviceName: ServiceId,
@@ -145,14 +147,14 @@ export function getDebridService(
         pollingInterval: pollInterval,
         maxWaitTime: maxWaitTime,
       });
-    case 'stremio_nntp':
-      return new StremioNNTPService(config);
+    case 'nntp':
+      return new NntpService(config);
     case 'easynews':
       return new EasynewsService(config);
     case 'stremthru_newz':
       return createStremThruNewzService(config, pollInterval, maxWaitTime);
     case constants.AIOSTREAMS_SERVICE:
-      return new NativeUsenetService(config);
+      return new NativeService(config);
     case constants.DEEPBRID_SERVICE:
       return isolateDebridService(
         new DeepbridService(config),
@@ -162,6 +164,8 @@ export function getDebridService(
           credentialProbe: () => new DeepbridService(config).validateAccount(),
         }
       );
+    case constants.QBITTORRENT_SERVICE:
+      return new QbittorrentService(config);
     default:
       if (StremThruPreset.supportedServices.includes(serviceName)) {
         return new StremThruService({

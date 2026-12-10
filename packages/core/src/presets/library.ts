@@ -17,14 +17,19 @@ export class LibraryPreset extends BuiltinAddonPreset {
   static override getParser(): typeof StreamParser {
     return LibraryStreamParser;
   }
-  public static readonly supportedServices: ServiceId[] = [
-    ...StremThruPreset.supportedServices,
-    constants.NZBDAV_SERVICE,
-    constants.ALTMOUNT_SERVICE,
-    constants.STREMTHRU_NEWZ_SERVICE,
-    constants.AIOSTREAMS_SERVICE,
-    constants.DEEPBRID_SERVICE,
-  ];
+  public static get supportedServices(): ServiceId[] {
+    return [
+      ...new Set<ServiceId>([
+        ...StremThruPreset.supportedServices,
+        ...this.torrentServices,
+        constants.NZBDAV_SERVICE,
+        constants.ALTMOUNT_SERVICE,
+        constants.STREMTHRU_NEWZ_SERVICE,
+        constants.AIOSTREAMS_SERVICE,
+        constants.DEEPBRID_SERVICE,
+      ]),
+    ];
+  }
 
   static override get METADATA() {
     const supportedResources = [

@@ -13,6 +13,7 @@ import {
   startProgressiveHeartbeat,
   waitForProgressiveDrain,
 } from './progressiveStreamLifecycle.js';
+import { fingerprintProgressiveStreams } from './progressiveFingerprint.js';
 
 const router: Router = Router();
 const logger = createLogger('server');
@@ -113,6 +114,7 @@ router.get(
 
     try {
       await writeEvent({ event: 'hello', version: 1 });
+      if (responseLifecycle.isDisconnected()) return;
       if (!closed) stopHeartbeat = startProgressiveHeartbeat(res);
 
       const { type, id } = req.params;
@@ -125,8 +127,11 @@ router.get(
             ? provideSetting
             : provideSetting.includes(req.requestIp || '');
 
+      if (responseLifecycle.isDisconnected()) return;
       const aiostreams = await new AIOStreams(req.userData).initialise();
+      if (responseLifecycle.isDisconnected()) return;
       const disableAutoplay = await aiostreams.shouldStopAutoPlay(type, id);
+      if (responseLifecycle.isDisconnected()) return;
       let lastFingerprint = '';
 
       const response = await aiostreams.getStreams(
@@ -149,13 +154,10 @@ router.get(
               includeUniversalSubtitles: false,
             }
           );
-          const fingerprint = transformed.streams
-            .map((stream) =>
-              [stream.name, stream.title, stream.url, stream.externalUrl].join(
-                '\u0000'
-              )
-            )
-            .join('\u0001');
+          if (responseLifecycle.isDisconnected()) return;
+          const fingerprint = fingerprintProgressiveStreams(
+            transformed.streams
+          );
           if (fingerprint === lastFingerprint) return;
           lastFingerprint = fingerprint;
           await writeEvent({
@@ -176,6 +178,7 @@ router.get(
           context.toFormatterContext(response.data.streams),
           { provideStreamData, disableAutoplay, includeUniversalSubtitles: true }
         );
+        if (responseLifecycle.isDisconnected()) return;
         await writeEvent({
           event: 'complete',
           complete: true,
@@ -188,7 +191,9 @@ router.get(
       logger.warn(
         {
           requestTraceId,
-          error: error instanceof Error ? error.message : String(error),
+          code: controller.signal.aborted
+            ? 'PROGRESSIVE_REQUEST_ABORTED'
+            : 'PROGRESSIVE_REQUEST_FAILED',
         },
         'progressive stream request failed'
       );

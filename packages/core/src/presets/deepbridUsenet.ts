@@ -369,7 +369,10 @@ export class DeepbridUsenetPreset extends BuiltinAddonPreset {
       (service) =>
         service.id === constants.DEEPBRID_SERVICE && service.enabled !== false
     );
-    const apiKey = deepbridService?.credentials?.apiKey?.trim();
+    const apiKey =
+      typeof deepbridService?.credentials?.apiKey === 'string'
+        ? deepbridService.credentials.apiKey.trim()
+        : undefined;
     if (!apiKey) {
       throw new Error(
         'Configure the Deepbrid API key once under Services > Deepbrid before installing Deepbrid Usenet.'

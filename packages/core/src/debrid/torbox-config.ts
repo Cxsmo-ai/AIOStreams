@@ -27,8 +27,8 @@ export function getTorboxRouteConfig(
     quality: ['native', '1080p', '720p'].includes(quality)
       ? (quality as TorboxPlaybackQuality)
       : 'native',
-    audioLanguage: credentials.audioLanguage || 'auto',
-    subtitleLanguage: credentials.subtitleLanguage || 'off',
+    audioLanguage: String(credentials.audioLanguage || 'auto'),
+    subtitleLanguage: String(credentials.subtitleLanguage || 'off'),
     appendFilename: parseBoolean(credentials.appendFilename) === true,
     torrentCacheAndPlay: parseBoolean(credentials.torrentCacheAndPlay),
     usenetCacheAndPlay: parseBoolean(credentials.usenetCacheAndPlay),

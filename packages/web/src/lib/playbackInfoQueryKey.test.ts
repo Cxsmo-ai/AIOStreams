@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { playbackInfoQueryKey } from './playbackInfoQueryKey';
 
+/* eslint-disable lingui/no-unlocalized-strings -- test descriptions and cache-key values */
 test('kept playback info never shares a cache key with a fresh version listing', () => {
   const key = ['config', 'profile-1'];
   const fresh = playbackInfoQueryKey(key, 'item-1');

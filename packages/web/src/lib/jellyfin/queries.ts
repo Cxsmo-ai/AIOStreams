@@ -5,6 +5,7 @@ import {
   type QueryCache,
   queryOptions,
   useInfiniteQuery,
+  useMutation,
   useQueries,
   useQuery,
   useQueryClient,
@@ -15,10 +16,20 @@ import { useSession } from './session';
 import { useFeature, useServerInfo } from './server-info';
 import { settings, useSetting } from '@/lib/settings';
 import { episodeMarks, lacksDetails, pickable } from '@/lib/format';
+import { ticksToMs } from '@/lib/format';
+import { playerSupport } from '@/lib/playback/player-choice';
 import type {
   BaseItemDto,
   BaseItemDtoQueryResult,
+  HistoryEntry,
+  HistoryPage,
+  MediaSegmentDtoQueryResult,
+  PickableUser,
+  PlaybackInfoResponse,
   SearchHintResult,
+  SessionInfoDto,
+  SourceInfo,
+  WebActivity,
 } from './types';
 
 export const PAGE = 60;

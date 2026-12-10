@@ -24,6 +24,7 @@ import { Tooltip } from '@aiostreams/ui/tooltip';
 import { copyToClipboard } from '@aiostreams/ui/utils/clipboard';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSession } from '@/lib/jellyfin/session';
+import { useItem } from '@/lib/jellyfin/queries';
 import { useFeature } from '@/lib/jellyfin/server-info';
 import {
   usePlaybackInfo,
@@ -45,17 +46,26 @@ import {
 } from '@/lib/playback/sources';
 import { usePlay } from '@/features/player/use-play';
 import { currentHost } from '@/lib/hosts';
+import { chosenPlayer } from '@/lib/playback/player-choice';
 import { focusOn, keyboardFocus, tab, tabList } from '@/lib/input';
-import { clock } from '@/lib/format';
+import { useRestoreFocus } from '@/lib/input';
+import { clock, itemTitle, itemSubtitle, ticksToMs } from '@/lib/format';
 import { cn } from '@aiostreams/ui/core/styling';
+import { Drawer } from '@aiostreams/ui/drawer';
+import { Modal } from '@aiostreams/ui/modal';
 import { backdropUrl, landscapeUrl } from '@/lib/artwork/urls';
-import { itemPath, navigate } from '@/lib/paths';
+import { itemPath, navigate, to } from '@/lib/paths';
+import { party } from '@/lib/party/party';
+import { lastVersions } from '@/lib/playback/sources';
+import { downloadsHost, useFindDownloaded } from '@/lib/downloads';
+import { ExternalPrompt } from './external-prompt';
 import { settings, useSetting } from '@/lib/settings';
 import type { BaseItemDto, SourceInfo } from '@/lib/jellyfin/types';
 import { compileQuery, versionText } from '@/lib/versions';
 import { matchBadges } from '@/lib/badges';
 import { CachedImage } from '@/components/cached-image';
 import { BadgeChip, useBadges } from './version-badges';
+import { useQuickFilters } from './quick-filters';
 
 export interface Request {
   item: BaseItemDto;
@@ -65,6 +75,8 @@ export interface Request {
   replace?: boolean;
   /** A pick downloads `items`, which start with `item`, or replaces `replace`'s version. */
   download?: { items: BaseItemDto[]; replace?: Download };
+  /** The playlist a pick plays on through. */
+  playlist?: string;
 }
 
 interface PickerValue {
@@ -170,21 +182,23 @@ export function VersionPickerProvider({
     ) => {
       const { queryClient, infoOptions, playVersion } = latest.current;
       const { replace } = opts;
-      const last = opts.version ?? rememberedVersion(item, startMs);
+      const last = opts.version
+        ? { id: opts.version }
+        : rememberedVersion(item, startMs);
       // The player page finds the version itself, and lists them if it is gone.
       if (
         !currentHost().play &&
         chosenPlayer().kind !== 'link' &&
         party.state()?.status !== 'live'
       ) {
-        navigate(to.play(item.Id!, last ?? '', startMs), { replace });
+        navigate(to.play(item.Id!, last?.id ?? '', startMs), { replace });
         return;
       }
       const notice = toast.loading(t`Finding a version…`);
       try {
         const info = await queryClient.fetchQuery(infoOptions(item.Id!));
         const sources = playableSources(info);
-        const source = sources.find((s) => s.Id === last) ?? sources[0];
+        const source = sources.find((s) => s.Id === last?.id) ?? sources[0];
         if (!source) setRequest({ item, startMs, replace });
         else
           await playVersion(item, {
@@ -351,7 +365,7 @@ export function Versions({
   const download = request.download;
   const [startMs, setStartMs] = React.useState(request.startMs);
   const [filter, setFilter] = React.useState('');
-  const [quickFilters] = useSetting(settings.playback.quickFilters);
+  const quickFilters = useQuickFilters();
   const [quickName, setQuickName] = React.useState<string | null>(null);
   const badges = useBadges();
   const sources = React.useMemo(

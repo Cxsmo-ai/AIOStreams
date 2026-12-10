@@ -10,6 +10,7 @@ import {
   DEFAULT_FAILOVER_PARALLEL,
 } from '../../../core/src/utils/constants';
 import { migrateProfiles } from '../../../core/src/utils/profiles';
+import { renameLegacyServiceIds } from '../../../core/src/utils/service-ids';
 import { useStatus } from './status';
 import { applyServiceMetadata } from './service-status';
 import { computeUserDataDiff } from '../utils/diff/userData';
@@ -27,6 +28,7 @@ import {
 } from '@/lib/drafts';
 
 export function applyMigrations(config: any): UserData {
+  renameLegacyServiceIds(config);
   // Keep TorrentClaw credentials in the global service, never in marketplace
   // preset/catalog options. This also upgrades existing Unarr configurations.
   if (Array.isArray(config?.presets)) {

@@ -369,8 +369,8 @@ export class DeepbridService
     });
   }
 
-  async addTorrent(_torrent: string): Promise<DebridDownload> {
-    return this.addMagnet(_torrent);
+  async addTorrent(_torrent: Buffer, _name?: string): Promise<DebridDownload> {
+    return this.addMagnet('');
   }
 
   async removeMagnet(_magnetId: string): Promise<void> {

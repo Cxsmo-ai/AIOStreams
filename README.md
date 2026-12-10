@@ -49,10 +49,49 @@ AIOStreams brings multiple Stremio addons and supported services behind one conf
 ### How the fork fits together
 
 The fork keeps the upstream aggregation path intact and adds optional provider-specific adapters around it. Tracker credentials remain linked to a saved AIOStreams configuration; they are not copied into this repository or a shareable manifest.
+Everything here works on a [public instance](https://aiostreams.org/getting-started/public-instances).
+Host your own and you also get [Usenet and torrent engines and more](#-on-your-own-instance).
 
 [![AIOStreams fork flowchart: add-ons, source integrations, and Usenet feed into aggregation and filtering; the shared tracker bridge connects saved-config providers and Jellyfin playback.](docs/diagrams/fork-architecture.svg)](docs/diagrams/fork-architecture.svg)
 
 [View editable Mermaid source](docs/diagrams/fork-architecture.mmd).
+## 🎛️ Your rules
+
+Because every source goes through AIOStreams, you set your rules once and they apply to every addon.
+
+- **Filters** by resolution, quality, encode, HDR and Dolby Vision, audio, language, size, bitrate, seeders,
+  age, cache status, keywords and regular expressions, with matching that checks titles, years and episodes so
+  you only see the right file.
+- **Sorting** by any stack of criteria, separately for movies, series and anime and for cached and uncached
+  results, with ranked preferences and [scores](https://aiostreams.org/guides/scored-sorting).
+- **Deduplication** by file name, info hash, or a fingerprint of the file's details.
+- **[Stream expressions](https://aiostreams.org/reference/stream-expressions)** for rules that depend
+  on the whole list, such as dropping 720p only when there's enough 1080p.
+- **A [formatter](https://aiostreams.org/reference/custom-formatter)** that names each stream the way
+  you want, with a live preview and ready-made formats to start from.
+- **Catalogs** renamed, reordered, merged, shuffled or hidden, with better posters from services like RPDB.
+- **[Groups](https://aiostreams.org/guides/groups)** that ask backup addons only when the main ones
+  come up short, and **[variants](https://aiostreams.org/reference/config-expressions)** that serve
+  several differently tuned addons from one configuration.
+- **[Templates](https://aiostreams.org/reference/templates)** to start from a complete setup someone
+  shared, and **[profiles](https://aiostreams.org/guides/config-profiles)** to reopen yours by signing in.
+
+<p align="center">
+  <img src="packages/docs/public/showcase/formatter-preview.webp" alt="The formatter's live preview, naming a stream from its release's filename" width="850">
+</p>
+
+---
+
+## 🔌 Sources
+
+- **Addon marketplace**: 80+ community addons (Torrentio, Comet, MediaFusion and many more) to enable in a
+  click, or add any Stremio addon by URL. Streams, catalogs, metadata and subtitles are all supported.
+- **Built-in addons** that run inside AIOStreams: torrent and Usenet indexers, Prowlarr, Jackett, NZBHydra2,
+  Newznab and Torznab, SeaDex for anime, Xtream for your IPTV provider's channels, Google Drive, and your
+  debrid or Usenet library.
+- **Services** entered once and applied to every addon that can use them: Real-Debrid, AllDebrid, TorBox,
+  Premiumize, Debrid-Link, put.io, Offcloud, PikPak, EasyDebrid and more for debrid; Easynews, NzbDAV, AltMount,
+  NNTP and StremThru Newz for Usenet; and your own qBittorrent.
 
 <details>
 <summary>What the tracker bridge does (and does not promise)</summary>
@@ -71,6 +110,9 @@ sequenceDiagram
 ```
 
 Provider APIs do not expose identical operations. Unsupported operations and partial failures must remain visible as such; a provider failure is not equivalent to an empty watch history.
+Built-in addons that search torrents need a debrid service, or the torrent engine on your own instance. Every
+built-in addon that searches supports
+anime and Kitsu and MAL catalogs.
 
 </details>
 
@@ -149,6 +191,8 @@ The following is the AIOStreams application montage already included in this rep
 Explore the upstream project's [application overview](https://docs.aiostreams.viren070.me) for current clients and capabilities. This fork's custom integrations are described separately above; the image does not imply that each fork-only feature appears in every client.
 
 ## Tracker accounts and isolation
+The apps play streams with a link, such as debrid and Usenet ones, and the desktop and Android apps also stream
+[torrents and Usenet releases themselves](https://aiostreams.org/apps#torrents-and-usenet-on-the-device).
 
 Configure a provider separately in each saved AIOStreams configuration that should use it:
 
@@ -186,6 +230,30 @@ podman pull ghcr.io/cxsmo-ai/aiostreams:latest
 # or
 docker pull ghcr.io/cxsmo-ai/aiostreams:latest
 ```
+- **A built-in Usenet engine.** Give it your NNTP provider and it streams releases straight from Usenet,
+  archives included, with no NzbDAV, AltMount or SABnzbd in between. In the public
+  [Usenet streaming benchmark](https://github.com/Viren070/nzb-streaming-benchmarks), which runs nine
+  applications over the same releases, it is first to the first byte and first to finish a seek.
+  [Usenet guide](https://aiostreams.org/guides/usenet).
+- **A built-in torrent engine.** It joins a torrent's swarm when you press play and serves the file as an
+  ordinary stream any device can play, through a WireGuard tunnel or SOCKS5 proxy of its own if you like, and
+  can play private torrents, seeding them back. [Torrents guide](https://aiostreams.org/guides/torrents). Both engines are
+  [aiostreams-engine](https://github.com/AIOStreams/engine), which the Docker image includes.
+- **[Sonarr and Radarr](https://aiostreams.org/guides/sonarr-radarr)** can use the engines as their
+  SABnzbd and qBittorrent download clients: they grab as usual, and Plex, Jellyfin or Emby stream the release
+  from Usenet or its swarm on demand, a library that takes no disk space. AIOStreams can also be their Newznab
+  and Torznab indexer.
+- **A [release blocklist](https://aiostreams.org/guides/release-blocklist)** that remembers dead and
+  fake releases, drops them before they're tried, and can be shared between instances.
+- **A dashboard** for the instance: live streams and bandwidth, analytics, logs, users, the engines' library,
+  providers and swarms, cache, tasks, crash reports from the apps, and every runtime setting.
+- **Accounts** from `AIOSTREAMS_AUTH` or any OpenID Connect provider through [SSO](https://aiostreams.org/guides/sso),
+  with per-user permissions, on SQLite or PostgreSQL, with Redis for several replicas.
+- **Proxies**: the built-in proxy, MediaFlow Proxy or StremThru, for services that limit how many IPs can stream.
+
+<p align="center">
+  <img src="packages/docs/public/showcase/dashboard.webp" alt="The dashboard's overview, with one stream from the usenet engine and one through the built-in proxy" width="850">
+</p>
 
 The `deploy-docker.yml` and `dev-docker.yml` workflows build **separate native images** for `linux/amd64` and `linux/arm64`, upload their digests, and publish a combined multi-platform manifest. The ARM64 job uses an ARM runner; the workflow does not need QEMU emulation. Container clients select the matching architecture from the manifest when pulling. Upstream AIOStreams also publishes multi-platform images; this section documents how this fork builds and tags its own images, not an exclusive architecture feature.
 

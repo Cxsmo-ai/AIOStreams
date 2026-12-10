@@ -156,9 +156,13 @@ export function applyDeepbridSubtitleConversion(
     (item) =>
       item.id === 'deepbrid' &&
       item.enabled !== false &&
-      Boolean(item.credentials.apiKey?.trim())
+      typeof item.credentials.apiKey === 'string' &&
+      Boolean(item.credentials.apiKey.trim())
   );
-  const apiKey = service?.credentials.apiKey?.trim();
+  const apiKey =
+    typeof service?.credentials.apiKey === 'string'
+      ? service.credentials.apiKey.trim()
+      : undefined;
   if (!enabled || !apiKey || !createConversionUrl) return subtitles;
 
   return subtitles.map((subtitle) => {

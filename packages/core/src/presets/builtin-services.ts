@@ -1,5 +1,6 @@
 import {
   BUILTIN_SUPPORTED_SERVICES,
+  LEGACY_SERVICE_IDS,
   type BuiltinServiceId,
   type ServiceId,
 } from '../utils/constants.js';
@@ -14,7 +15,10 @@ const builtinServiceIds = new Set<string>(BUILTIN_SUPPORTED_SERVICES);
 export function filterBuiltinServiceIds(
   services: readonly ServiceId[]
 ): BuiltinServiceId[] {
-  return [...new Set(services)].filter(
+  const normalized = services.map(
+    (service) => LEGACY_SERVICE_IDS[service] ?? service
+  );
+  return [...new Set(normalized)].filter(
     (service): service is BuiltinServiceId => builtinServiceIds.has(service)
   );
 }

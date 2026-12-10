@@ -3860,7 +3860,7 @@ export function useFilterSections(): {
           <SettingsCard
             id="enableSeadex"
             title="SeaDex Integration"
-            description="Fetch SeaDex data (releases.moe) for anime to identify best quality releases."
+            description="Fetch SeaDex data (seadex.moe) for anime to identify best quality releases."
           >
             <Switch
               label="Enable"

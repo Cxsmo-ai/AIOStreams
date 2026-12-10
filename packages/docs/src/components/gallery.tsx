@@ -20,7 +20,6 @@ export function Gallery({ slides }: { slides: GallerySlide[] }) {
   const track = React.useRef<HTMLDivElement>(null);
   const [active, setActive] = React.useState(0);
   const activeRef = React.useRef(0);
-  activeRef.current = active;
   const held = React.useRef(false);
   const stopped = React.useRef(false);
   const stop = () => {
@@ -68,7 +67,9 @@ export function Gallery({ slides }: { slides: GallerySlide[] }) {
       const slide = child as HTMLElement;
       return Math.abs(slide.offsetLeft + slide.clientWidth / 2 - middle);
     });
-    setActive(distances.indexOf(Math.min(...distances)));
+    const nextActive = distances.indexOf(Math.min(...distances));
+    activeRef.current = nextActive;
+    setActive(nextActive);
   };
 
   return (

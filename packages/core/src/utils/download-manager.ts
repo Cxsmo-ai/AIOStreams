@@ -1,4 +1,5 @@
-import { GrabCache } from './grab-cache.js';
+import { DiskBackedCache } from './disk-backed-cache.js';
+import { getCacheFolder } from './general.js';
 import { makeRequest, makeUrlLogSafe } from './http/index.js';
 import { config as appConfig } from '../config/index.js';
 import { createLogger } from '../logging/logger.js';
@@ -120,37 +121,24 @@ export function sniffNotNzb(buf: Buffer): string | undefined {
   return `<${name}> document`;
 }
 
-/**
- * Process-wide download manager for grabbed `.nzb` files: a disk-backed,
- * restart-surviving, single-flighted grab layer (so a player resuming a stream
- * no longer re-downloads the same multi-MB NZB on every request).
- *
- * Built on the shared {@link GrabCache} primitive. Torrent metadata grabbing
- * uses the same primitive in `utils/torrent.ts` ({@link TorrentGrabber}); it
- * lives in a separate module only because it must import `debrid`/`builtins`
- * helpers (to parse torrents at grab time) which can't enter the `utils` barrel
- * import graph. NZBs differ in that they are parsed later, by the usenet engine
- * — so this manager just grabs the raw bytes.
- */
+/** Grabs `.nzb` files, and keeps the ones the NZB proxy serves. */
 class DownloadManager {
-  private _nzb?: GrabCache<Buffer>;
+  private _nzb?: DiskBackedCache<Buffer>;
+  private grabs = new Map<string, Promise<Buffer>>();
 
-  /** Lazily build the NZB grab cache from live config. */
-  private nzbCache(): GrabCache<Buffer> {
-    if (!this._nzb) {
-      const g = appConfig.builtins.grab;
-      this._nzb = new GrabCache<Buffer>({
-        name: 'grab-nzb',
-        maxMemBytes: g.nzbCacheBytes,
-        maxDiskBytes: g.nzbDiskCacheBytes,
-        ...rawBytes,
-      });
-    }
+  private nzbCache(): DiskBackedCache<Buffer> {
+    this._nzb ??= new DiskBackedCache<Buffer>({
+      name: 'grab-nzb',
+      dir: getCacheFolder(),
+      maxMemBytes: appConfig.proxy.nzb.cacheBytes,
+      maxDiskBytes: appConfig.proxy.nzb.diskCacheBytes,
+      ...rawBytes,
+    });
     return this._nzb;
   }
 
-  /** Grab a raw NZB by URL (disk-cached, single-flighted). */
-  async fetchNzb(
+  /** Grab a raw NZB by URL, sharing one download between concurrent callers. */
+  grabNzb(
     url: string,
     opts: Omit<GrabOptions, 'userAgent'> = {}
   ): Promise<Buffer> {
@@ -163,15 +151,33 @@ class DownloadManager {
     const cacheKey = headerEntries.length
       ? `${url}#headers=${getSimpleTextHash(JSON.stringify(headerEntries))}`
       : url;
-    const cache = this.nzbCache();
-    const buf = await cache.fetch(cacheKey, () =>
-      this.download(url, { ...opts, userAgent })
-    );
-    // catches entries that were cached before sniffing was added
-    const notNzb = sniffNotNzb(buf);
-    if (!notNzb) return buf;
-    await cache.delete(cacheKey);
-    throw new NotAnNzbError(notNzb);
+    let grab = this.grabs.get(cacheKey);
+    if (!grab) {
+      grab = (async () => {
+        const cache = this.nzbCache();
+        const cached = await cache.getAsync(cacheKey);
+        const buf = cached ?? (await this.download(url, { ...opts, userAgent }));
+        if (!cached) await cache.set(cacheKey, buf);
+          const notNzb = sniffNotNzb(buf);
+          if (!notNzb) return buf;
+          await cache.delete(cacheKey);
+          throw new NotAnNzbError(notNzb);
+      })()
+        .finally(() => this.grabs.delete(cacheKey));
+      this.grabs.set(cacheKey, grab);
+    }
+    return grab;
+  }
+
+  /**
+   * Grab a raw NZB by URL through the disk-backed cache, so services fetching
+   * a proxied NZB again don't cost another indexer grab.
+   */
+  cachedNzb(
+    url: string,
+    opts: Omit<GrabOptions, 'userAgent'> = {}
+  ): Promise<Buffer> {
+    return this.grabNzb(url, opts);
   }
 
   private async download(url: string, opts: GrabOptions): Promise<Buffer> {

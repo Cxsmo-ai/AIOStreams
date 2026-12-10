@@ -833,7 +833,7 @@ interface NabEndpointValue {
   [key: string]: string | undefined;
 }
 
-interface EndpointTestResult {
+export interface EndpointTestResult {
   ok: boolean;
   title: string;
   description?: string;
@@ -991,7 +991,11 @@ export function EndpointInput({
   );
 }
 
-function EndpointTestSummary({ result }: { result: EndpointTestResult }) {
+export function EndpointTestSummary({
+  result,
+}: {
+  result: EndpointTestResult;
+}) {
   return (
     <div className="space-y-2">
       <Alert

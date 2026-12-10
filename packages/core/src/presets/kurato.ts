@@ -102,7 +102,10 @@ export class KuratoPreset extends BuiltinAddonPreset {
     const service = userData.services?.find(
       (candidate) => candidate.id === constants.KURATO_SERVICE
     );
-    const email = service?.credentials?.email?.trim();
+    const email =
+      typeof service?.credentials?.email === 'string'
+        ? service.credentials.email.trim()
+        : undefined;
     const password = service?.credentials?.password;
     if (!service || service.enabled === false || !email || !password) {
       throw new Error(

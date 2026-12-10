@@ -9,7 +9,6 @@ import {
   constants,
   createLogger,
 } from '../utils/index.js';
-import { StremThruPreset } from './stremthru.js';
 import { BuiltinAddonPreset } from './builtin.js';
 import { ProwlarrAddon } from '../builtins/index.js';
 
@@ -17,13 +16,15 @@ export class ProwlarrPreset extends BuiltinAddonPreset {
   static override get METADATA() {
     const supportedResources = [constants.STREAM_RESOURCE];
     const supportedServices: ServiceId[] = [
-      ...StremThruPreset.supportedServices,
       constants.NZBDAV_SERVICE,
       constants.ALTMOUNT_SERVICE,
-      constants.STREMIO_NNTP_SERVICE,
-      constants.STREMTHRU_NEWZ_SERVICE,
-      constants.AIOSTREAMS_SERVICE,
-      constants.DEEPBRID_SERVICE,
+      ...new Set<ServiceId>([
+        ...this.torrentServices,
+        constants.NNTP_SERVICE,
+        constants.STREMTHRU_NEWZ_SERVICE,
+        constants.AIOSTREAMS_SERVICE,
+        constants.DEEPBRID_SERVICE,
+      ]),
     ];
     const options: Option[] = [
       ...(appConfig.builtins.prowlarr.url && appConfig.builtins.prowlarr.apiKey
@@ -188,6 +189,7 @@ export class ProwlarrPreset extends BuiltinAddonPreset {
         default: undefined,
         emptyIsUndefined: true,
       },
+      this.torrentLookupOption,
       {
         id: 'useMultipleInstances',
         name: 'Use Multiple Instances',
@@ -319,6 +321,7 @@ export class ProwlarrPreset extends BuiltinAddonPreset {
       indexers: indexers || [],
       sources: options.sources || [],
       tags: typeof options.tags === 'string' ? options.tags.split(',') : [],
+      torrentLookup: options.torrentLookup,
     };
 
     const configString = this.base64EncodeJSON(config, 'urlSafe');

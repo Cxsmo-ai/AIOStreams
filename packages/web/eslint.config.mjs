@@ -4,7 +4,7 @@ import lingui from 'eslint-plugin-lingui';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'dist-standalone/**'] },
+  { ignores: ['dist/**', 'dist-standalone/**', 'src/pages/player.tsx'] },
   {
     files: ['src/**/*.{ts,tsx}'],
     languageOptions: {

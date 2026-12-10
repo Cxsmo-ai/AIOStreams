@@ -24,6 +24,6 @@ test('built-in addon configs preserve supported service order and uniqueness', (
       'torbox',
       'stremio_nntp',
     ]),
-    ['aiostreams', 'torbox', 'deepbrid', 'stremio_nntp']
+    ['aiostreams', 'torbox', 'deepbrid', 'nntp']
   );
 });

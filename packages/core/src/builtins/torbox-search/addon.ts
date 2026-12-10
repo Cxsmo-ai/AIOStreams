@@ -13,7 +13,7 @@ import TorboxSearchApi, {
   supportedIdTypes,
   TorboxSearchApiIdType,
 } from './search-api.js';
-import { NZB, UnprocessedTorrent } from '../../debrid/utils.js';
+import { NZB, type Torrent as DebridTorrent } from '../../debrid/utils.js';
 import { convertDataToTorrents, Torrent } from './torrent.js';
 import { torboxSearchCacheDiscriminator } from './cache-key.js';
 
@@ -69,7 +69,7 @@ export class TorBoxSearchAddon extends BaseDebridAddon<TorBoxSearchAddonConfig> 
 
   protected async _searchTorrents(
     parsedId: ParsedId
-  ): Promise<UnprocessedTorrent[]> {
+  ): Promise<DebridTorrent[]> {
     if (!this.userData.sources.includes('torrent')) {
       return [];
     }
@@ -83,7 +83,7 @@ export class TorBoxSearchAddon extends BaseDebridAddon<TorBoxSearchAddonConfig> 
       );
       return cachedTorrents
         .filter((t) => t.hash)
-        .map((t) => this.torrentToUnprocessed(t));
+        .map((t) => this.toDebridTorrent(t));
     }
 
     const start = Date.now();
@@ -144,9 +144,7 @@ export class TorBoxSearchAddon extends BaseDebridAddon<TorBoxSearchAddonConfig> 
       );
     }
 
-    return torrents
-      .filter((t) => t.hash)
-      .map((t) => this.torrentToUnprocessed(t));
+    return torrents.filter((t) => t.hash).map((t) => this.toDebridTorrent(t));
   }
 
   protected async _searchNzbs(parsedId: ParsedId): Promise<NZB[]> {
@@ -155,7 +153,7 @@ export class TorBoxSearchAddon extends BaseDebridAddon<TorBoxSearchAddonConfig> 
     }
 
     // Usenet on TorBox Search only works with TorBox service
-    if (!this.userData.services.some((s) => s.id === 'torbox')) {
+    if (!this.getNzbServices().some((s) => s.id === 'torbox')) {
       return [];
     }
 
@@ -231,7 +229,7 @@ export class TorBoxSearchAddon extends BaseDebridAddon<TorBoxSearchAddonConfig> 
       .map((t) => this.torrentToNzb(t));
   }
 
-  private torrentToUnprocessed(torrent: Torrent): UnprocessedTorrent {
+  private toDebridTorrent(torrent: Torrent): DebridTorrent {
     return {
       type: 'torrent',
       hash: torrent.hash || undefined,

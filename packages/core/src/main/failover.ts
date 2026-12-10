@@ -18,6 +18,7 @@ import {
 } from '../debrid/utils.js';
 import { isFailoverRetryableError } from './play-chain.js';
 import { reserveTorrentClawNzbBytesOnce } from '../db/index.js';
+import { torrentForPlay } from '../torrent/metainfo/index.js';
 
 export { parsePlaybackUrl, type PlaybackTarget } from '../debrid/utils.js';
 
@@ -45,27 +46,33 @@ export async function decodeFileInfo(
   }
 }
 
-function buildPlaybackInfo(
+async function buildPlaybackInfo(
   fileInfo: FileInfo,
   metadata: TitleMetadata | undefined,
   filename: string
-): PlaybackInfo {
-  return fileInfo.type === 'torrent'
-    ? {
+): Promise<PlaybackInfo> {
+  if (fileInfo.type === 'torrent') {
+    const found = fileInfo.hash ? undefined : await torrentForPlay(fileInfo);
+    return {
         type: 'torrent',
         metadata,
         title: fileInfo.title,
         downloadUrl: fileInfo.downloadUrl,
-        hash: fileInfo.hash,
-        private: fileInfo.private,
-        sources: fileInfo.sources,
+        guid: fileInfo.guid,
+        indexer: fileInfo.indexer,
+        hash: fileInfo.hash ?? found!.hash,
+        private: found?.private ?? fileInfo.private,
+        sources: found
+          ? [...new Set([...found.sources, ...fileInfo.sources])]
+          : fileInfo.sources,
         index: fileInfo.index,
         filename,
         fileIndex: fileInfo.fileIndex,
         serviceItemId: fileInfo.serviceItemId,
         torbox: fileInfo.torbox,
-      }
-    : {
+      };
+  }
+  return {
         type: 'usenet',
         metadata,
         title: fileInfo.title,
@@ -83,7 +90,7 @@ function buildPlaybackInfo(
         fileIndex: fileInfo.fileIndex,
         serviceItemId: fileInfo.serviceItemId,
         torbox: fileInfo.torbox,
-      };
+    };
 }
 
 export function decodeStoreAuth(
@@ -117,7 +124,11 @@ export async function resolvePlaybackTarget(
   if (!storeAuth) throw badRequest('Failed to decode store auth');
 
   const metadata = await metadataStore().get(target.metadataId);
-  const playbackInfo = buildPlaybackInfo(fileInfo, metadata, target.filename);
+  const playbackInfo = await buildPlaybackInfo(
+    fileInfo,
+    metadata,
+    target.filename
+  );
 
   if (
     playbackInfo.type === 'usenet' &&

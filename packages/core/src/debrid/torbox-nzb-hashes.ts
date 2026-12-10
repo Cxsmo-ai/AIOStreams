@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { scanNzb } from '../usenet/nzb/scan.js';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { isUnsafeRemoteUrl } from '../utils/url-safety.js';
 
 export interface TorboxNzbHashOptions {
@@ -27,6 +27,13 @@ export function chunkTorboxNzbHashes(
 
 const md5 = (value: string | Buffer): string =>
   createHash('md5').update(value).digest('hex').toLowerCase();
+
+const nzbParser = new XMLParser({
+  ignoreAttributes: true,
+  processEntities: true,
+  trimValues: false,
+  parseTagValue: false,
+});
 
 export function normaliseTorboxDownloadUrl(value: string): string | undefined {
   try {
@@ -73,22 +80,44 @@ export async function getTorboxNzbHashes(
   if (/<!ENTITY|<!DOCTYPE[^>]*\[/i.test(prefix)) {
     throw new Error('NZB DTD/entities are not allowed');
   }
+  const validation = XMLValidator.validate(xml.toString('utf8'));
+  if (validation !== true) {
+    throw new Error('TorBox NZB hash scan could not parse the NZB document');
+  }
 
   hashes.add(md5(xml));
   hashes.add(md5(cleanTorboxNzbXml(xml)));
-  const parsed = scanNzb(xml);
+  let parsed: { nzb?: { file?: unknown } };
+  try {
+    parsed = nzbParser.parse(xml.toString('utf8')) as typeof parsed;
+  } catch {
+    throw new Error('TorBox NZB hash scan could not parse the NZB document');
+  }
+  const rawFiles = parsed.nzb?.file;
+  const files = rawFiles === undefined ? [] : Array.isArray(rawFiles) ? rawFiles : [rawFiles];
   const maxFiles = options.maxFiles ?? 5000;
   const maxSegments = options.maxSegments ?? 2_000_000;
-  if (parsed.files.length > maxFiles) {
+  if (files.length > maxFiles) {
     throw new Error('NZB exceeds TorBox hash file limit');
   }
   let segments = 0;
-  for (const file of parsed.files) {
-    segments += file.segments.length;
+  for (const file of files) {
+    if (!file || typeof file !== 'object') continue;
+    const rawSegments = (file as { segments?: { segment?: unknown } }).segments?.segment;
+    const entries = rawSegments === undefined ? [] : Array.isArray(rawSegments) ? rawSegments : [rawSegments];
+    segments += entries.length;
     if (segments > maxSegments) {
       throw new Error('NZB exceeds TorBox hash segment limit');
     }
-    const messageId = file.segments[0]?.messageId?.replace(/^<|>$/g, '');
+    const first = entries[0];
+    const messageId =
+      (typeof first === 'string'
+        ? first
+        : first && typeof first === 'object'
+          ? String((first as { '#text'?: unknown })['#text'] ?? '')
+          : '')
+        .trim()
+        .replace(/^<|>$/g, '');
     if (messageId) hashes.add(md5(messageId));
   }
   return [...hashes];

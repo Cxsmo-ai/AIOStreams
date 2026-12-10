@@ -231,9 +231,15 @@ export function getTorrentClawServiceConfig(
       candidate.id === constants.TORRENTCLAW_SERVICE &&
       candidate.enabled !== false
   );
-  const apiKey = service?.credentials?.apiKey?.trim();
+  const apiKey =
+    typeof service?.credentials?.apiKey === 'string'
+      ? service.credentials.apiKey.trim()
+      : undefined;
   if (!apiKey) return undefined;
-  const configuredUrl = service?.credentials?.unarrUrl?.trim();
+  const configuredUrl =
+    typeof service?.credentials?.unarrUrl === 'string'
+      ? service.credentials.unarrUrl.trim()
+      : undefined;
   return {
     apiKey,
     unarrUrl: configuredUrl || 'https://unarr.app',

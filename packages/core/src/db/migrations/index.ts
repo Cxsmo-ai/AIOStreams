@@ -62,6 +62,14 @@ import { trackerOutboxGeneration } from './900042_tracker_outbox_generation.js';
 import { jellyfinTrackerBridgeChanges } from './901001_jellyfin_tracker_bridge_changes.js';
 import { jellyfinPlaylists } from './0049_jellyfin_playlists.js';
 import { watchSessionLive } from './0050_watch_session_live.js';
+import { torrentLibrary } from './0051_torrent_library.js';
+import { torrentLibraryDownloads } from './0053_torrent_library_downloads.js';
+import { usenetLibraryEpochMs } from './0054_usenet_library_epoch_ms.js';
+import { torrentMetrics } from './0055_torrent_metrics.js';
+import { libraryProtected } from './0056_library_protected.js';
+import { usenetLibraryRebuilds } from './0057_usenet_library_rebuilds.js';
+import { dropCommunity } from './0058_drop_community.js';
+import { mediaInfoProbed } from './0059_media_info_probed.js';
 import type { Migration } from './types.js';
 
 export const MIGRATIONS: readonly Migration[] = [
@@ -136,6 +144,16 @@ export const MIGRATIONS: readonly Migration[] = [
     ...migration,
     id: 900043 + index,
   })),
+  ...[
+    torrentLibrary,
+    torrentLibraryDownloads,
+    usenetLibraryEpochMs,
+    torrentMetrics,
+    libraryProtected,
+    usenetLibraryRebuilds,
+    dropCommunity,
+    mediaInfoProbed,
+  ].map((migration, index) => ({ ...migration, id: 900045 + index })),
   jellyfinTrackerBridgeChanges,
 ];
 

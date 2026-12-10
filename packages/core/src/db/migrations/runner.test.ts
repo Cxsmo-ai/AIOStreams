@@ -37,7 +37,7 @@ test('migration registry preserves published IDs and has an ordered unique range
     ids.filter((id) => id >= 900012 && id <= 900040),
     Array.from({ length: 29 }, (_, i) => 900012 + i)
   );
-  assert.deepEqual(ids.slice(-3), [900043, 900044, 901001]);
+  assert.deepEqual(ids.slice(-3), [900051, 900052, 901001]);
   assert.equal(
     MIGRATIONS.find(({ name }) => name === 'watch_session_tracks')?.id,
     900040
@@ -62,10 +62,7 @@ test('recognizes production tracker and Jellyfin migration identities', async ()
     for (const migration of MIGRATIONS.filter(({ id }) =>
       [900041, 900042, 901001].includes(id)
     )) {
-      await db.exec('INSERT INTO _migrations (id, name) VALUES (?, ?)', [
-        migration.id,
-        migration.name,
-      ]);
+      await applyMigration(db, migration);
     }
 
     // These upstream migrations were already applied by the existing
@@ -74,6 +71,14 @@ test('recognizes production tracker and Jellyfin migration identities', async ()
     for (const [id, previousId] of [
       [900043, 901002],
       [900044, 901003],
+      [900045, 51],
+      [900046, 53],
+      [900047, 54],
+      [900048, 55],
+      [900049, 56],
+      [900050, 57],
+      [900051, 58],
+      [900052, 59],
     ]) {
       const migration = MIGRATIONS.find((candidate) => candidate.id === id);
       assert.ok(migration);
