@@ -34,7 +34,7 @@ const CLIENTS: Client[] = [
     version: '20.10.41',
     userAgent:
       'com.google.android.youtube/20.10.41 (Linux; U; Android 11) gzip',
-    key: 'AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w',
+    key: process.env.YOUTUBE_INNERTUBE_API_KEY,
     fields: {
       deviceMake: 'Google',
       deviceModel: 'Pixel 5',

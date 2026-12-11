@@ -36,7 +36,7 @@ const CLIENTS: &[Client] = &[
         id: "3",
         version: "20.10.41",
         user_agent: "com.google.android.youtube/20.10.41 (Linux; U; Android 11) gzip",
-        key: Some("AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w"),
+        key: option_env!("YOUTUBE_INNERTUBE_API_KEY"),
         fields: &[
             ("deviceMake", "Google"),
             ("deviceModel", "Pixel 5"),
