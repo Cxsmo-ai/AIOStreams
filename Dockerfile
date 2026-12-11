@@ -185,6 +185,7 @@ ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
   CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
   CXX_x86_64_unknown_linux_gnu=x86_64-linux-gnu-g++ \
+  CARGO_BUILD_JOBS=2 \
   CARGO_PROFILE_RELEASE_DEBUG=0 \
   CARGO_PROFILE_RELEASE_STRIP=true
 WORKDIR /src
@@ -205,7 +206,12 @@ RUN case "$TARGETARCH" in \
 WORKDIR /src/engine
 COPY engine-patches/0001-v1.2.8-to-712a0fb.patch /tmp/0001-engine.patch
 COPY engine-patches/0002-benchmark-complete-seek.patch /tmp/0002-benchmark.patch
-RUN echo "$ENGINE_PATCH_1_SHA256  /tmp/0001-engine.patch" | sha256sum -c - \
+RUN case "$TARGETARCH" in \
+    amd64) target=x86_64-unknown-linux-gnu ;; \
+    arm64) target=aarch64-unknown-linux-gnu ;; \
+    *) echo "unsupported architecture $TARGETARCH" && exit 1 ;; \
+  esac \
+  && echo "$ENGINE_PATCH_1_SHA256  /tmp/0001-engine.patch" | sha256sum -c - \
   && echo "$ENGINE_PATCH_2_SHA256  /tmp/0002-benchmark.patch" | sha256sum -c - \
   && git -C /src/engine apply --check /tmp/0001-engine.patch \
   && git -C /src/engine apply /tmp/0001-engine.patch \
