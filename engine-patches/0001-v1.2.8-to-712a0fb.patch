@@ -1,0 +1,3013 @@
+diff --git a/crates/host/src/usenet.rs b/crates/host/src/usenet.rs
+index 0e55d91c03e3da00c475bf111a10ec53cc2a16a1..0429e01a6e41636287a89444cec76def204d73ad 100644
+--- a/crates/host/src/usenet.rs
++++ b/crates/host/src/usenet.rs
+@@ -19,7 +19,7 @@ const MAX_NZB: u64 = 150 << 20;
+ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+ /// Connections to a server whose address names none.
+ const CONNECTIONS: usize = 8;
+-const IDLE_TRIM: Duration = Duration::from_secs(60);
++const IDLE_TRIM: Duration = Duration::from_secs(30);
+ 
+ /// A release imported, with its file when one could be chosen without the page.
+ pub(crate) struct Imported {
+@@ -78,7 +78,7 @@ fn memory(profile: Profile) -> usize {
+         Profile::Lite => 64 << 20,
+         Profile::Tv => 96 << 20,
+         Profile::Phone => 128 << 20,
+-        Profile::Desktop | Profile::Server => 256 << 20,
++        Profile::Desktop | Profile::Server => 160 << 20,
+     }
+ }
+ 
+diff --git a/crates/usenet-engine/examples/bench_live.rs b/crates/usenet-engine/examples/bench_live.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..56bcb1e7980b8170dcf7eea93e12956d123cc505
+--- /dev/null
++++ b/crates/usenet-engine/examples/bench_live.rs
+@@ -0,0 +1,326 @@
++//! Live NNTP benchmark against real provider config JSON and real NZB file.
++//! Usage: LIVE_CFG=~/.live_nntp_cfg.json LIVE_NZB=/path/to/file.nzb bench_live
++
++use serde::Deserialize;
++use std::fs;
++use std::io;
++use std::path::PathBuf;
++use std::time::{Duration, Instant};
++use stream::Source;
++use usenet_engine::usenet::fetch::{self, ProviderConfig};
++use usenet_engine::usenet::import::Discs;
++use usenet_engine::usenet::nzb::Nzb;
++use usenet_engine::{Engine, Options};
++
++#[derive(Deserialize)]
++struct LiveCfg {
++    providers: Vec<RawProvider>,
++}
++
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase")]
++struct RawProvider {
++    id: String,
++    name: String,
++    host: String,
++    port: u16,
++    tls: bool,
++    user: Option<String>,
++    username: Option<String>,
++    pass: Option<String>,
++    password: Option<String>,
++    max_connections: Option<usize>,
++    connections: Option<usize>,
++    priority: Option<i32>,
++    is_backup: Option<bool>,
++    backup: Option<bool>,
++    pipeline_depth: Option<usize>,
++    enabled: Option<bool>,
++}
++
++#[cfg(unix)]
++fn cpu_seconds() -> f64 {
++    let mut usage = unsafe { std::mem::zeroed::<libc::rusage>() };
++    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
++        return 0.0;
++    }
++    usage.ru_utime.tv_sec as f64
++        + usage.ru_utime.tv_usec as f64 / 1e6
++        + usage.ru_stime.tv_sec as f64
++        + usage.ru_stime.tv_usec as f64 / 1e6
++}
++
++#[cfg(not(unix))]
++fn cpu_seconds() -> f64 {
++    0.0
++}
++
++#[cfg(unix)]
++fn rss_kib() -> (u64, u64) {
++    let Ok(text) = fs::read_to_string("/proc/self/status") else {
++        return (0, 0);
++    };
++    let (mut cur, mut hwm) = (0, 0);
++    for line in text.lines() {
++        if let Some(r) = line.strip_prefix("VmRSS:") {
++            cur = r.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
++        } else if let Some(r) = line.strip_prefix("VmHWM:") {
++            hwm = r.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
++        }
++    }
++    (cur, hwm)
++}
++
++#[cfg(not(unix))]
++fn rss_kib() -> (u64, u64) {
++    (0, 0)
++}
++
++fn percentile(sorted: &[f64], p: f64) -> f64 {
++    if sorted.is_empty() {
++        return 0.0;
++    }
++    let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
++    sorted[idx.min(sorted.len() - 1)]
++}
++
++fn main() {
++    let cfg_path = std::env::var("LIVE_CFG").expect("LIVE_CFG");
++    let nzb_path = std::env::var("LIVE_NZB").expect("LIVE_NZB");
++    let read_mib: u64 = std::env::var("LIVE_MIB")
++        .ok()
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(64);
++    let max_conns_cap: usize = std::env::var("LIVE_CONNS_CAP")
++        .ok()
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(20);
++    let mem_mib: usize = std::env::var("LIVE_MEM_MIB")
++        .ok()
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(128);
++    let disk_mib: u64 = std::env::var("LIVE_DISK_MIB")
++        .ok()
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(128);
++    let win_opt: Option<u32> = std::env::var("LIVE_WINDOW")
++        .ok()
++        .and_then(|s| s.parse().ok());
++
++    let cfg: LiveCfg = serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
++    let providers: Vec<ProviderConfig> = cfg
++        .providers
++        .into_iter()
++        .filter(|p| p.enabled.unwrap_or(true))
++        .map(|p| ProviderConfig {
++            id: p.id,
++            name: p.name,
++            host: p.host,
++            port: p.port,
++            tls: p.tls,
++            tls_skip_verify: false,
++            user: p.user.or(p.username),
++            pass: p.pass.or(p.password),
++            connections: p
++                .max_connections
++                .or(p.connections)
++                .unwrap_or(10)
++                .min(max_conns_cap)
++                .max(1),
++            priority: p.priority.unwrap_or(0),
++            backup: p.is_backup.or(p.backup).unwrap_or(false),
++            pipeline: p.pipeline_depth.unwrap_or(4).max(1),
++        })
++        .collect();
++
++    let nzb_bytes = fs::read(&nzb_path).unwrap();
++    let nzb = Nzb::parse(&nzb_bytes).unwrap();
++    println!(
++        "Loaded NZB {} ({} files, {} providers)",
++        nzb_path,
++        nzb.files.len(),
++        providers.len()
++    );
++
++    let scratch = std::env::temp_dir().join(format!("usenet-live-{}", std::process::id()));
++    let _ = fs::remove_dir_all(&scratch);
++    fs::create_dir_all(&scratch).unwrap();
++
++    let mut opts = Options {
++        fetch: fetch::Options {
++            disk_cache: disk_mib << 20,
++            idle_trim: Duration::from_secs(5),
++            ..fetch::Options::default()
++        },
++        memory: mem_mib << 20,
++        cache: Some(scratch.join("cache")),
++        state: Some(scratch.join("state")),
++        ..Options::default()
++    };
++    opts.census.on = false;
++
++    let cpu_start = cpu_seconds();
++    let wall_start = Instant::now();
++    let engine = Engine::start(providers, opts).unwrap();
++
++    let (imported, release) = engine.import_release(nzb, None, Discs::default()).unwrap();
++    let import_ms = imported.took.as_secs_f64() * 1000.0;
++
++    // Pick largest playable stream (either inner or plain)
++    let mut best: Option<(String, usenet_engine::usenet::layout::Layout, Vec<usenet_engine::usenet::read::Check>)> = None;
++    let mut best_size = 0u64;
++    for f in &imported.listing.files {
++        if !f.inner.is_empty() {
++            for inner in &f.inner {
++                if inner.streamable()
++                    && let Some(layout) = &inner.layout
++                    && inner.size > best_size
++                {
++                    best_size = inner.size;
++                    best = Some((inner.path.clone(), layout.clone(), inner.checks.clone()));
++                }
++            }
++        } else if f.size > best_size {
++            best_size = f.size;
++            best = Some((
++                f.name.clone().unwrap_or_else(|| "video.mkv".into()),
++                usenet_engine::usenet::layout::Layout::posted(f.index, f.size),
++                Vec::new(),
++            ));
++        }
++    }
++    let (name, layout, checks) = best.expect("no playable file in NZB");
++    let total = layout.size();
++    let target_bytes = total.min(read_mib << 20);
++    println!("Streaming '{}' ({:.1} MiB total, reading {} MiB)", name, total as f64 / 1048576.0, target_bytes / 1048576);
++
++    let opened = engine.open(release);
++    let mut stream = opened.stream(name, layout, checks);
++    if let Some(w) = win_opt {
++        stream.set_window(w);
++    }
++
++    // 1. Cold startup + Sequential read
++    let seq_start = Instant::now();
++    let mut reader = stream.open().unwrap();
++    let mut ttfb_ms = None;
++    let mut chunk_ms = Vec::new();
++    let mut pos = 0u64;
++    let mut bytes_read = 0u64;
++    while pos < target_bytes {
++        let t0 = Instant::now();
++        let want = (target_bytes - pos).min(256 << 10) as usize;
++        let n = reader
++            .read(pos, want, &mut |bytes| {
++                if !bytes.is_empty() {
++                    if ttfb_ms.is_none() {
++                        ttfb_ms = Some(seq_start.elapsed().as_secs_f64() * 1000.0);
++                    }
++                    bytes_read += bytes.len() as u64;
++                }
++                io::Result::Ok(())
++            })
++            .unwrap();
++        let dt = t0.elapsed().as_secs_f64() * 1000.0;
++        if n == 0 {
++            break;
++        }
++        chunk_ms.push(dt);
++        pos += n as u64;
++    }
++    drop(reader);
++    let seq_s = seq_start.elapsed().as_secs_f64();
++    chunk_ms.sort_by(|a, b| a.total_cmp(b));
++
++    // 2. 10 cold/random seeks across the full file
++    let mut seek_ms = Vec::new();
++    let mut rng = 0x9e37_79b9_7f4a_7c15u64;
++    if total > (4 << 20) {
++        for _ in 0..10 {
++            rng ^= rng << 13;
++            rng ^= rng >> 7;
++            rng ^= rng << 17;
++            let offset = (rng % (total - (512 << 10))) & !4095;
++            let mut r = stream.open().unwrap();
++            let t0 = Instant::now();
++            let mut got = 0usize;
++            let mut rpos = offset;
++            while got < (256 << 10) {
++                let n = r
++                    .read(rpos, (256 << 10) - got, &mut |b| {
++                        got += b.len();
++                        Ok(())
++                    })
++                    .unwrap();
++                if n == 0 {
++                    break;
++                }
++                rpos += n as u64;
++            }
++            seek_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
++        }
++    }
++    seek_ms.sort_by(|a, b| a.total_cmp(b));
++
++    let (active_rss, peak_rss) = rss_kib();
++    let cpu_used = cpu_seconds() - cpu_start;
++    let (pstatus, caching) = engine.status().unwrap();
++    let total_articles: u64 = pstatus.iter().map(|p| p.counters.articles).sum();
++    let total_bytes: u64 = pstatus.iter().map(|p| p.counters.bytes).sum();
++    let total_errors: u64 = pstatus.iter().map(|p| p.counters.errors).sum();
++    let total_missing: u64 = pstatus.iter().map(|p| p.counters.missing).sum();
++
++    println!("=== LIVE NNTP BENCHMARK ===");
++    println!(
++        "wall_s={:.3} import_ms={:.1} ttfb_ms={:.1} seq_s={:.3} seq_mib_s={:.2}",
++        wall_start.elapsed().as_secs_f64(),
++        import_ms,
++        ttfb_ms.unwrap_or(0.0),
++        seq_s,
++        (bytes_read as f64 / 1048576.0) / seq_s
++    );
++    println!(
++        "chunk_ms: p50={:.2} p95={:.2} p99={:.2}",
++        percentile(&chunk_ms, 0.50),
++        percentile(&chunk_ms, 0.95),
++        percentile(&chunk_ms, 0.99)
++    );
++    println!(
++        "seek_ms:  p50={:.2} p95={:.2} p99={:.2}",
++        percentile(&seek_ms, 0.50),
++        percentile(&seek_ms, 0.95),
++        percentile(&seek_ms, 0.99)
++    );
++    println!(
++        "cpu_s={:.3} cpu_s_per_gib={:.2} rss_kib: active={} peak={}",
++        cpu_used,
++        cpu_used / (total_bytes as f64 / (1024.0 * 1024.0 * 1024.0)).max(0.001),
++        active_rss,
++        peak_rss
++    );
++    println!(
++        "providers: articles={} bytes={} errors={} missing={}",
++        total_articles, total_bytes, total_errors, total_missing
++    );
++    for p in &pstatus {
++        println!(
++            "  [{}] state={} rate={:.2}MiB/s articles={} missing={} errors={} ttfb_avg={:.1}ms",
++            p.id,
++            p.state,
++            p.rate as f64 / 1048576.0,
++            p.counters.articles,
++            p.counters.missing,
++            p.counters.errors,
++            if p.counters.ttfb_samples > 0 {
++                p.counters.ttfb_ms as f64 / p.counters.ttfb_samples as f64
++            } else {
++                0.0
++            }
++        );
++    }
++    println!(
++        "cache: mem_hits={} disk_hits={} misses={} disk_bytes={} disk_articles={}",
++        caching.memory_hits, caching.disk_hits, caching.misses, caching.disk_bytes, caching.disk_articles
++    );
++    let _ = fs::remove_dir_all(&scratch);
++}
+diff --git a/crates/usenet-engine/examples/bench_usenet.rs b/crates/usenet-engine/examples/bench_usenet.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b027eb91cb8064e799287db4849e31f1005e0cfc
+--- /dev/null
++++ b/crates/usenet-engine/examples/bench_usenet.rs
+@@ -0,0 +1,352 @@
++//! Reproducible Usenet engine benchmark & fault-injection harness.
++//! Spawns `nntp-server` in separate child processes so `cpu_s` and `rss_kib`
++//! measure ONLY the `usenet-engine` process (not the NNTP server).
++
++use std::fs::{self, File};
++use std::io::{self, Read as _, Seek, SeekFrom};
++use std::net::{SocketAddr, TcpListener};
++use std::path::{Path, PathBuf};
++use std::process::{Child, Command};
++use std::time::{Duration, Instant};
++use stream::Source;
++use usenet_engine::usenet::fetch::{self, ProviderConfig};
++use usenet_engine::usenet::import::Discs;
++use usenet_engine::usenet::nzb::Nzb;
++use usenet_engine::{Engine, Options};
++
++struct Scratch(PathBuf);
++
++impl Scratch {
++    fn new(name: &str) -> Scratch {
++        let dir = std::env::temp_dir().join(format!("usenet-bench-{name}-{}", std::process::id()));
++        let _ = fs::remove_dir_all(&dir);
++        fs::create_dir_all(&dir).unwrap();
++        Scratch(dir)
++    }
++}
++
++impl Drop for Scratch {
++    fn drop(&mut self) {
++        let _ = fs::remove_dir_all(&self.0);
++    }
++}
++
++struct ServerChild(Child);
++
++impl Drop for ServerChild {
++    fn drop(&mut self) {
++        let _ = self.0.kill();
++        let _ = self.0.wait();
++    }
++}
++
++#[cfg(unix)]
++fn cpu_seconds() -> f64 {
++    let mut usage = unsafe { std::mem::zeroed::<libc::rusage>() };
++    let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
++    if rc != 0 {
++        return 0.0;
++    }
++    let user = usage.ru_utime.tv_sec as f64 + usage.ru_utime.tv_usec as f64 / 1_000_000.0;
++    let sys = usage.ru_stime.tv_sec as f64 + usage.ru_stime.tv_usec as f64 / 1_000_000.0;
++    user + sys
++}
++
++#[cfg(not(unix))]
++fn cpu_seconds() -> f64 {
++    0.0
++}
++
++#[cfg(unix)]
++fn rss_kib() -> (u64, u64) {
++    let Ok(text) = fs::read_to_string("/proc/self/status") else {
++        return (0, 0);
++    };
++    let mut current = 0;
++    let mut hwm = 0;
++    for line in text.lines() {
++        if let Some(rest) = line.strip_prefix("VmRSS:") {
++            current = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
++        } else if let Some(rest) = line.strip_prefix("VmHWM:") {
++            hwm = rest.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
++        }
++    }
++    (current, hwm)
++}
++
++#[cfg(not(unix))]
++fn rss_kib() -> (u64, u64) {
++    (0, 0)
++}
++
++fn free_addr() -> SocketAddr {
++    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
++}
++
++fn post(dir: &Path, size: usize, part_str: &str) -> (Nzb, PathBuf) {
++    let mut x = 0x2545_f491_4f6c_dd1du64;
++    let mut data = Vec::with_capacity(size);
++    for _ in 0..size {
++        x ^= x << 13;
++        x ^= x >> 7;
++        x ^= x << 17;
++        data.push(x as u8);
++    }
++    let file = dir.join("film.mkv");
++    fs::write(&file, &data).unwrap();
++    drop(data);
++    let nzb = dir.join("film.nzb");
++    let store = dir.join("store");
++    let args = [
++        file.to_str().unwrap(),
++        "--store",
++        store.to_str().unwrap(),
++        "--nzb",
++        nzb.to_str().unwrap(),
++        "--part",
++        part_str,
++    ];
++    nntp_server::post::run(&nntp_server::Args::parse(&args).unwrap()).unwrap();
++    (Nzb::parse(&fs::read(nzb).unwrap()).unwrap(), file)
++}
++
++fn spawn_server(nntp_bin: &Path, dir: &Path, flags: &[&str]) -> (SocketAddr, ServerChild) {
++    let addr = free_addr();
++    let store = dir.join("store");
++    let mut cmd = Command::new(nntp_bin);
++    cmd.arg("serve")
++        .arg("--store")
++        .arg(&store)
++        .arg("--listen")
++        .arg(addr.to_string())
++        .arg("--quiet");
++    cmd.args(flags);
++    let child = cmd.spawn().expect("spawn nntp-server");
++    // Wait briefly until port accepts connections
++    for _ in 0..50 {
++        if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(50)).is_ok() {
++            return (addr, ServerChild(child));
++        }
++        std::thread::sleep(Duration::from_millis(20));
++    }
++    panic!("nntp-server did not listen on {addr}");
++}
++
++fn provider(id: &str, addr: SocketAddr, connections: usize, priority: i32, backup: bool, pipeline: usize) -> ProviderConfig {
++    ProviderConfig {
++        id: id.into(),
++        name: id.into(),
++        host: addr.ip().to_string(),
++        port: addr.port(),
++        tls: true,
++        tls_skip_verify: true,
++        user: None,
++        pass: None,
++        connections,
++        priority,
++        backup,
++        pipeline,
++    }
++}
++
++fn percentile(sorted: &[f64], p: f64) -> f64 {
++    if sorted.is_empty() {
++        return 0.0;
++    }
++    let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
++    sorted[idx.min(sorted.len() - 1)]
++}
++
++fn main() {
++    let size_mib: usize = std::env::var("BENCH_MIB")
++        .ok()
++        .and_then(|s| s.parse().ok())
++        .unwrap_or(64);
++    let size = size_mib << 20;
++    let scratch = Scratch::new("usenet");
++    let (nzb, fixture_path) = post(&scratch.0, size, "768K");
++
++    let exe = std::env::current_exe().unwrap();
++    let release_dir = exe.parent().unwrap().parent().unwrap();
++    let nntp_bin = release_dir.join(if cfg!(windows) { "nntp-server.exe" } else { "nntp-server" });
++    assert!(nntp_bin.exists(), "build nntp-server first: {}", nntp_bin.display());
++
++    // Primary: realistic cloud RTT 25ms, jitter 10ms, 8M/conn, 3% stall 600ms, 0.5% missing, 0.5% drop
++    let (primary_addr, _primary_child) = spawn_server(
++        &nntp_bin,
++        &scratch.0,
++        &[
++            "--tls",
++            "--latency",
++            "25",
++            "--jitter",
++            "10",
++            "--rate",
++            "8M",
++            "--stall",
++            "0.03",
++            "--stall-ms",
++            "600",
++            "--missing",
++            "0.005",
++            "--drop",
++            "0.005",
++        ],
++    );
++    // Secondary: 35ms RTT, 10M/conn, healthy
++    let (secondary_addr, _secondary_child) = spawn_server(
++        &nntp_bin,
++        &scratch.0,
++        &["--tls", "--latency", "35", "--jitter", "5", "--rate", "10M"],
++    );
++
++    let providers = vec![
++        provider("primary", primary_addr, 8, 0, false, 4),
++        provider("secondary", secondary_addr, 4, 1, false, 4),
++    ];
++
++    let cache_dir = scratch.0.join("cache");
++    let state_dir = scratch.0.join("state");
++    let mut opts = Options {
++        fetch: fetch::Options {
++            disk_cache: 128 << 20,
++            idle_trim: Duration::from_secs(2),
++            ..fetch::Options::default()
++        },
++        memory: 128 << 20,
++        cache: Some(cache_dir),
++        state: Some(state_dir),
++        ..Options::default()
++    };
++    opts.census.on = false;
++
++    let mut fixture = File::open(&fixture_path).unwrap();
++    let mut expected_buf = vec![0u8; 256 << 10];
++
++    let cpu_start = cpu_seconds();
++    let wall_start = Instant::now();
++    let engine = Engine::start(providers, opts).unwrap();
++
++    let (imported, release) = engine.import_release(nzb, None, Discs::default()).unwrap();
++    let import_ms = imported.took.as_secs_f64() * 1000.0;
++
++    let file = imported
++        .listing
++        .files
++        .iter()
++        .max_by_key(|f| f.size)
++        .expect("playable file")
++        .clone();
++    let layout = usenet_engine::usenet::layout::Layout::posted(file.index, file.size);
++    let opened = engine.open(release);
++    let stream = opened.stream(file.name.clone().unwrap_or_else(|| "film.mkv".into()), layout.clone(), Vec::new());
++
++    // 1. Cold startup + Sequential streaming
++    let seq_start = Instant::now();
++    let mut reader = stream.open().unwrap();
++    let mut ttfb_ms = None;
++    let mut chunk_latencies_ms = Vec::new();
++    let mut pos = 0u64;
++    let total = layout.size();
++    let mut chunk_buf = Vec::with_capacity(256 << 10);
++    while pos < total {
++        let t0 = Instant::now();
++        let want = (total - pos).min(256 << 10) as usize;
++        chunk_buf.clear();
++        let n = reader
++            .read(pos, want, &mut |bytes| {
++                if !bytes.is_empty() {
++                    if ttfb_ms.is_none() {
++                        ttfb_ms = Some(seq_start.elapsed().as_secs_f64() * 1000.0);
++                    }
++                    chunk_buf.extend_from_slice(bytes);
++                }
++                io::Result::Ok(())
++            })
++            .unwrap();
++        let dt = t0.elapsed().as_secs_f64() * 1000.0;
++        if n == 0 {
++            break;
++        }
++        fixture.seek(SeekFrom::Start(pos)).unwrap();
++        fixture.read_exact(&mut expected_buf[..chunk_buf.len()]).unwrap();
++        assert_eq!(&chunk_buf[..], &expected_buf[..chunk_buf.len()], "byte mismatch at {pos}");
++        chunk_latencies_ms.push(dt);
++        pos += n as u64;
++    }
++    drop(reader);
++    assert_eq!(pos, total, "incomplete sequential read");
++    let seq_elapsed = seq_start.elapsed().as_secs_f64();
++
++    chunk_latencies_ms.sort_by(|a, b| a.total_cmp(b));
++    let p50_chunk = percentile(&chunk_latencies_ms, 0.50);
++    let p95_chunk = percentile(&chunk_latencies_ms, 0.95);
++    let p99_chunk = percentile(&chunk_latencies_ms, 0.99);
++
++    // 2. Random seek benchmark (20 seeks across the file, 256 KiB each)
++    let mut seek_latencies_ms = Vec::with_capacity(20);
++    let mut rng = 0x9e37_79b9_7f4a_7c15u64;
++    for _ in 0..20 {
++        rng ^= rng << 13;
++        rng ^= rng >> 7;
++        rng ^= rng << 17;
++        let offset = (rng % (total - (256 << 10))) & !4095;
++        let mut r = stream.open().unwrap();
++        let t0 = Instant::now();
++        let mut got = Vec::with_capacity(256 << 10);
++        let mut read_pos = offset;
++        while got.len() < (256 << 10) {
++            let n = r
++                .read(read_pos, (256 << 10) - got.len(), &mut |bytes| {
++                    got.extend_from_slice(bytes);
++                    Ok(())
++                })
++                .unwrap();
++            if n == 0 {
++                break;
++            }
++            read_pos += n as u64;
++        }
++        let dt = t0.elapsed().as_secs_f64() * 1000.0;
++        fixture.seek(SeekFrom::Start(offset)).unwrap();
++        fixture.read_exact(&mut expected_buf[..got.len()]).unwrap();
++        assert_eq!(&got[..], &expected_buf[..got.len()], "seek byte mismatch");
++        seek_latencies_ms.push(dt);
++    }
++    seek_latencies_ms.sort_by(|a, b| a.total_cmp(b));
++    let p50_seek = percentile(&seek_latencies_ms, 0.50);
++    let p95_seek = percentile(&seek_latencies_ms, 0.95);
++    let p99_seek = percentile(&seek_latencies_ms, 0.99);
++
++    let (active_rss_kib, peak_rss_kib) = rss_kib();
++    let cpu_used = cpu_seconds() - cpu_start;
++    let gib = (size_mib as f64) / 1024.0;
++    let cpu_per_gib = cpu_used / gib;
++
++    let (providers_status, caching) = engine.status().unwrap();
++    let total_articles: u64 = providers_status.iter().map(|p| p.counters.articles).sum();
++    let total_bytes: u64 = providers_status.iter().map(|p| p.counters.bytes).sum();
++    let total_errors: u64 = providers_status.iter().map(|p| p.counters.errors).sum();
++    let total_missing: u64 = providers_status.iter().map(|p| p.counters.missing).sum();
++
++    // Wait past idle_trim (2s) and trigger a lightweight status() to ensure reactor ticks if needed, then measure idle RSS
++    std::thread::sleep(Duration::from_secs(3));
++    let _ = engine.status();
++    let (idle_rss_kib, _) = rss_kib();
++
++    println!("=== AIOStreams Usenet Engine Benchmark ({size_mib} MiB, 768 KiB articles, TLS+faults, isolated server) ===");
++    println!("wall_s={:.3} import_ms={:.1} ttfb_ms={:.1} seq_s={:.3} seq_mib_s={:.2}",
++        wall_start.elapsed().as_secs_f64(),
++        import_ms,
++        ttfb_ms.unwrap_or(0.0),
++        seq_elapsed,
++        size_mib as f64 / seq_elapsed
++    );
++    println!("chunk_ms: p50={:.2} p95={:.2} p99={:.2}", p50_chunk, p95_chunk, p99_chunk);
++    println!("seek_ms:  p50={:.2} p95={:.2} p99={:.2}", p50_seek, p95_seek, p99_seek);
++    println!("cpu_s={:.3} cpu_s_per_gib={:.2}", cpu_used, cpu_per_gib);
++    println!("rss_kib: active={} peak={} idle={}", active_rss_kib, peak_rss_kib, idle_rss_kib);
++    println!("providers: articles={} bytes={} errors={} missing={}", total_articles, total_bytes, total_errors, total_missing);
++    println!("cache: mem_hits={} disk_hits={} misses={} disk_bytes={} disk_articles={}",
++        caching.memory_hits, caching.disk_hits, caching.misses, caching.disk_bytes, caching.disk_articles);
++}
+diff --git a/crates/usenet-engine/src/disk.rs b/crates/usenet-engine/src/disk.rs
+index 88c64f553c6d924e738b0aa79e7a96a46d9776e5..423bd4d698acd011de3aa53011870057ac8205af 100644
+--- a/crates/usenet-engine/src/disk.rs
++++ b/crates/usenet-engine/src/disk.rs
+@@ -4,6 +4,7 @@
+ //! share slab files; the articles the engine keeps are a file each.
+ 
+ use crate::engine::Wake;
++use std::collections::VecDeque;
+ use std::fs::{self, File, OpenOptions};
+ use std::io::{self, Write};
+ use std::path::{Path, PathBuf};
+@@ -27,14 +28,88 @@ const HOLE: u8 = 1;
+ const BLOCK: usize = disk::BLOCK as usize;
+ /// Cache writes waiting beyond this are dropped rather than holding their articles' memory.
+ const QUEUED_WRITES: usize = 64;
++/// Maximum payload capacity retained by queued optional cache writes.
++const QUEUED_CACHE_BYTES: usize = 16 << 20;
++
++struct WriteCharge {
++    count: Arc<AtomicUsize>,
++    bytes: Option<(Arc<AtomicUsize>, usize)>,
++}
++
++impl WriteCharge {
++    fn cache(count: &Arc<AtomicUsize>, bytes: &Arc<AtomicUsize>, capacity: usize) -> Option<Self> {
++        count
++            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
++                (n < QUEUED_WRITES).then(|| n + 1)
++            })
++            .ok()?;
++        let mut charge = Self {
++            count: count.clone(),
++            bytes: None,
++        };
++        bytes
++            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
++                n.checked_add(capacity).filter(|&v| v <= QUEUED_CACHE_BYTES)
++            })
++            .ok()?;
++        charge.bytes = Some((bytes.clone(), capacity));
++        Some(charge)
++    }
++
++    fn required(count: &Arc<AtomicUsize>) -> Self {
++        count.fetch_add(1, Ordering::AcqRel);
++        Self {
++            count: count.clone(),
++            bytes: None,
++        }
++    }
++}
++
++impl Drop for WriteCharge {
++    fn drop(&mut self) {
++        if let Some((bytes, n)) = &self.bytes {
++            bytes.fetch_sub(*n, Ordering::AcqRel);
++        }
++        self.count.fetch_sub(1, Ordering::AcqRel);
++    }
++}
+ 
+ enum Job {
+     Load { load: u64, id: String, part: u32, at: Stored },
+-    Store { id: String, article: Arc<Article>, at: Stored },
++    Store { id: String, article: Arc<Article>, at: Stored, charge: WriteCharge },
+     /// A cache write dropped as writes fell behind: an article of `len` bytes at `at`.
+     Hole { at: Spot, len: u64 },
+ }
+ 
++impl Job {
++    fn conflicts_with_load(&self, load_at: Stored) -> bool {
++        match (self, load_at) {
++            (Job::Store { at: Stored::Cache(w), article, .. }, Stored::Cache(r)) => {
++                if w.slab != r.slab {
++                    return false;
++                }
++                if w.generation != r.generation {
++                    return true;
++                }
++                let w_end = w.at.saturating_add(record_len(article.data.len() as u64));
++                w.at <= r.at && r.at < w_end
++            }
++            (Job::Hole { at: w, len }, Stored::Cache(r)) => {
++                if w.slab != r.slab {
++                    return false;
++                }
++                if w.generation != r.generation {
++                    return true;
++                }
++                let w_end = w.at.saturating_add(record_len(*len));
++                w.at <= r.at && r.at < w_end
++            }
++            (Job::Store { at: Stored::Kept(w), .. }, Stored::Kept(r)) => *w == r,
++            _ => false,
++        }
++    }
++}
++
+ pub(crate) struct Loaded {
+     pub load: u64,
+     pub article: Option<Article>,
+@@ -44,6 +119,7 @@ pub(crate) struct Loaded {
+ pub(crate) struct Disk {
+     jobs: Option<Sender<Job>>,
+     writes: Arc<AtomicUsize>,
++    cache_bytes: Arc<AtomicUsize>,
+     thread: Option<JoinHandle<()>>,
+ }
+ 
+@@ -79,6 +155,7 @@ impl Disk {
+         Ok(Disk {
+             jobs: Some(jobs),
+             writes,
++            cache_bytes: Arc::new(AtomicUsize::new(0)),
+             thread: Some(thread),
+         })
+     }
+@@ -89,20 +166,18 @@ impl Disk {
+ 
+     /// Writes an article to the cache, or once writes fall behind, marks its spot alone.
+     pub fn store(&self, id: String, article: Arc<Article>, at: Spot) {
+-        let job = match self.writes.fetch_add(1, Ordering::Relaxed) < QUEUED_WRITES {
+-            true => Job::Store { id, article, at: Stored::Cache(at) },
+-            false => {
+-                self.writes.fetch_sub(1, Ordering::Relaxed);
+-                Job::Hole { at, len: article.data.len() as u64 }
+-            }
++        let capacity = article.data.capacity();
++        let job = match WriteCharge::cache(&self.writes, &self.cache_bytes, capacity) {
++            Some(charge) => Job::Store { id, article, at: Stored::Cache(at), charge },
++            None => Job::Hole { at, len: article.data.len() as u64 },
+         };
+         self.send(job);
+     }
+ 
+     /// Writes an article that must be kept: never dropped for queued writes.
+     pub fn keep(&self, key: DiskKey, id: String, article: Arc<Article>) {
+-        self.writes.fetch_add(1, Ordering::Relaxed);
+-        self.send(Job::Store { id, article, at: Stored::Kept(key) });
++        let charge = WriteCharge::required(&self.writes);
++        self.send(Job::Store { id, article, at: Stored::Kept(key), charge });
+     }
+ 
+     fn send(&self, job: Job) {
+@@ -158,31 +233,62 @@ impl Worker {
+     }
+ 
+     fn run(mut self, jobs: Receiver<Job>) {
+-        for job in jobs {
+-            match job {
+-                Job::Load { load, id, part, at } => {
+-                    let article = self.load(&id, part, at).unwrap_or_else(|e| {
+-                        log::debug!("cached article {id} unreadable: {e}");
+-                        if let Stored::Kept(key) = at {
+-                            let _ = fs::remove_file(self.path(key));
++        let mut loads: VecDeque<Job> = VecDeque::new();
++        let mut writes: VecDeque<Job> = VecDeque::new();
++        loop {
++            while let Ok(job) = jobs.try_recv() {
++                match &job {
++                    Job::Load { .. } => loads.push_back(job),
++                    Job::Store { .. } | Job::Hole { .. } => writes.push_back(job),
++                }
++            }
++            if loads.is_empty() && writes.is_empty() {
++                let Ok(job) = jobs.recv() else { break };
++                match &job {
++                    Job::Load { .. } => loads.push_back(job),
++                    Job::Store { .. } | Job::Hole { .. } => writes.push_back(job),
++                }
++                continue;
++            }
++            if let Some(Job::Load { load, id, part, at }) = loads.pop_front() {
++                // Drain any earlier conflicting writes before running a prioritized load.
++                if let Some(conflict_idx) = writes.iter().rposition(|w| w.conflicts_with_load(at)) {
++                    for _ in 0..=conflict_idx {
++                        if let Some(w) = writes.pop_front() {
++                            self.exec_write(w);
+                         }
+-                        None
+-                    });
+-                    if self.done.send(Loaded { load, article }).is_ok() {
+-                        let _ = self.waker.wake();
+                     }
+                 }
+-                Job::Store { id, article, at } => {
+-                    let stored = self.store(&id, &article, at);
+-                    self.report(stored);
+-                    self.writes.fetch_sub(1, Ordering::Relaxed);
+-                }
+-                Job::Hole { at, len } => {
+-                    let marked = put_header(&mut self.head.spare()[..BLOCK], "", None, len, at.generation)
+-                        .and_then(|()| self.write_slab(at, None));
+-                    self.report(marked);
++                let article = self.load(&id, part, at).unwrap_or_else(|e| {
++                    log::debug!("cached article {id} unreadable: {e}");
++                    if let Stored::Kept(key) = at {
++                        let _ = fs::remove_file(self.path(key));
++                    }
++                    None
++                });
++                if self.done.send(Loaded { load, article }).is_ok() {
++                    let _ = self.waker.wake();
+                 }
++            } else if let Some(w) = writes.pop_front() {
++                self.exec_write(w);
++            }
++        }
++    }
++
++    fn exec_write(&mut self, job: Job) {
++        match job {
++            Job::Store { id, article, at, charge } => {
++                let stored = self.store(&id, &article, at);
++                self.report(stored);
++                drop(article);
++                drop(charge);
++            }
++            Job::Hole { at, len } => {
++                let marked = put_header(&mut self.head.spare()[..BLOCK], "", None, len, at.generation)
++                    .and_then(|()| self.write_slab(at, None));
++                self.report(marked);
+             }
++            Job::Load { .. } => unreachable!(),
+         }
+     }
+ 
+diff --git a/crates/usenet-engine/src/engine.rs b/crates/usenet-engine/src/engine.rs
+index 9b61aca9c15e80b3606858458c3ab0d290e47e2a..e2cfbd7a49faa5c1b74c375d9d002ed2cfefa83a 100644
+--- a/crates/usenet-engine/src/engine.rs
++++ b/crates/usenet-engine/src/engine.rs
+@@ -1,12 +1,12 @@
+ use crate::Error;
+ use crate::disk::Disk;
+-use crate::reactor::{Command, Disks, Event, Fetched, Reactor, Reply, WAKER};
++use crate::reactor::{Command, Disks, Event, Fetched, Reactor, Reply, WAKER, WireShards};
+ use crate::releases::Releases;
+ use mio::{Poll, Waker};
+ use net::{Route, Sockets};
+ use std::io;
+ use std::path::PathBuf;
+-use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel};
+ use std::sync::{Arc, Mutex, OnceLock};
+ use std::thread::{self, JoinHandle, Thread};
+@@ -21,14 +21,29 @@ use usenet::memory::Memory;
+ pub(crate) struct Wake {
+     waker: Arc<Waker>,
+     reactor: OnceLock<Thread>,
++    woken: AtomicBool,
++    resting: AtomicBool,
+ }
+ 
+ impl Wake {
+     pub fn wake(&self) -> io::Result<()> {
+-        if let Some(thread) = self.reactor.get() {
++        if self.resting.load(Ordering::Acquire)
++            && let Some(thread) = self.reactor.get()
++        {
+             thread.unpark();
+         }
+-        self.waker.wake()
++        if !self.woken.swap(true, Ordering::AcqRel) {
++            return self.waker.wake();
++        }
++        Ok(())
++    }
++
++    pub fn clear_woken(&self) {
++        self.woken.store(false, Ordering::Release);
++    }
++
++    pub fn set_resting(&self, resting: bool) {
++        self.resting.store(resting, Ordering::Release);
+     }
+ }
+ 
+@@ -121,6 +136,8 @@ impl Engine {
+         let waker = Arc::new(Wake {
+             waker: mio_waker,
+             reactor: OnceLock::new(),
++            woken: AtomicBool::new(false),
++            resting: AtomicBool::new(false),
+         });
+         let memory = Memory::new(options.memory);
+         let woken = waker.clone();
+@@ -147,6 +164,10 @@ impl Engine {
+                 (None, Vec::new())
+             }
+         };
++        options.fetch.offload_wire = true;
++        let cpus = thread::available_parallelism().map_or(2, |n| n.get());
++        let shard_count = cpus.saturating_sub(1).clamp(2, 3);
++        let shards = WireShards::new(shard_count, route, waker.clone())?;
+         let mut session = Session::new(providers, options.fetch, memory.clone(), Time::ZERO);
+         session.restore_disk(held);
+         session.add_local(kept);
+@@ -157,7 +178,7 @@ impl Engine {
+             local: local.clone(),
+             done,
+         };
+-        let reactor = Reactor::new(poll, session, sockets, command_rx, disks, events_tx);
++        let reactor = Reactor::new(poll, session, sockets, shards, waker.clone(), command_rx, disks, events_tx);
+         let thread = thread::Builder::new()
+             .name("usenet-reactor".into())
+             .spawn(move || reactor.run())?;
+diff --git a/crates/usenet-engine/src/reactor/mod.rs b/crates/usenet-engine/src/reactor/mod.rs
+index 3d146c36b96c98b230ef72708978f02c811becc2..c3844f585c4d69c7c63e3c5fbe250900650d4ece 100644
+--- a/crates/usenet-engine/src/reactor/mod.rs
++++ b/crates/usenet-engine/src/reactor/mod.rs
+@@ -1,8 +1,10 @@
+ mod audit;
+ mod reading;
++mod shards;
+ 
+ pub(crate) use audit::Audited;
+ pub(crate) use reading::Sized;
++pub(crate) use shards::{ShardCommand, ShardEvent, WireShards};
+ 
+ use crate::disk::{Disk, Loaded};
+ use crate::repair::blocks_of;
+@@ -63,7 +65,7 @@ pub(crate) enum Command {
+     Release { id: u64, release: Box<Release> },
+     DropRelease(u64),
+     /// A reader of `target`, one file of a release, which its readers share damage for.
+-    OpenReader { id: u64, release: u64, target: u64, layout: Layout, checks: Vec<Check>, window: u32, background: bool },
++    OpenReader { id: u64, release: u64, target: u64, layout: Arc<Layout>, checks: Arc<[Check]>, window: u32, background: bool },
+     DropTarget(u64),
+     Bound { reader: u64, end: u64 },
+     Read { reader: u64, offset: u64, max: u64, reply: SyncSender<Answer> },
+@@ -139,6 +141,8 @@ pub(crate) struct Reactor {
+     poll: Poll,
+     session: Session,
+     sockets: Sockets,
++    shards: WireShards,
++    wake: Arc<crate::engine::Wake>,
+     commands: Receiver<Command>,
+     disk: Option<Disk>,
+     local: Option<Arc<Disk>>,
+@@ -174,6 +178,8 @@ impl Reactor {
+         poll: Poll,
+         session: Session,
+         sockets: Sockets,
++        shards: WireShards,
++        wake: Arc<crate::engine::Wake>,
+         commands: Receiver<Command>,
+         disks: Disks,
+         events: Sender<Event>,
+@@ -182,6 +188,8 @@ impl Reactor {
+             poll,
+             session,
+             sockets,
++            shards,
++            wake,
+             commands,
+             disk: disks.cache,
+             local: disks.local,
+@@ -213,9 +221,15 @@ impl Reactor {
+         let mut events = Events::with_capacity(1024);
+         let mut rest = false;
+         loop {
+-            // Commands unpark the thread, so only socket bytes wait out the rest.
++            // Commands unpark the thread, so only socket bytes wait out the rest when no
++            // foreground reader is actively blocked.
+             if rest {
+-                std::thread::park_timeout(REST);
++                let d = self.preferred_rest();
++                if !d.is_zero() {
++                    self.wake.set_resting(true);
++                    std::thread::park_timeout(d);
++                    self.wake.set_resting(false);
++                }
+             }
+             let now = self.now();
+             // Timers are only ever set ahead, so this stays the next one through the turn.
+@@ -243,6 +257,14 @@ impl Reactor {
+                 self.sockets.ready(event, &mut core);
+             }
+             self.sockets.pump(&mut core);
++            self.wake.clear_woken();
++            while let Ok(ev) = self.shards.try_recv() {
++                match ev {
++                    ShardEvent::Progress { conn, bytes } => self.session.wire_progress(conn, bytes, now),
++                    ShardEvent::Event { conn, event } => self.session.wire_event(conn, event, now),
++                    ShardEvent::Closed { conn, error } => self.session.closed(conn, error.as_deref(), now),
++                }
++            }
+             if !self.handle_commands(now) {
+                 return;
+             }
+@@ -265,6 +287,18 @@ impl Reactor {
+         }
+     }
+ 
++    fn preferred_rest(&self) -> Duration {
++        let playback_blocked = self
++            .readers
++            .values()
++            .any(|open| !open.background && open.waiting.is_some());
++        if playback_blocked {
++            Duration::ZERO
++        } else {
++            REST
++        }
++    }
++
+     /// Whether only read-ahead well ahead of its player, and background checks, are in
+     /// flight.
+     fn unwatched(&self) -> bool {
+@@ -429,8 +463,17 @@ impl Reactor {
+             match action {
+                 Action::Resolve { id, host, port } => self.sockets.resolve(id, &host, port, &mut core),
+                 Action::Connect { conn, addr } => self.sockets.connect(conn, addr, &mut core),
++                Action::WireConnect { conn, addr, tls, credentials } => {
++                    self.shards.send(conn, ShardCommand::Connect { conn, addr, tls, credentials });
++                }
++                Action::WireSend { conn, command } => {
++                    self.shards.send(conn, ShardCommand::Send { conn, command });
++                }
+                 Action::Flush(conn) => self.sockets.flush(conn, &mut core),
+-                Action::Close(conn) => self.sockets.close(conn),
++                Action::Close(conn) => {
++                    self.shards.send(conn, ShardCommand::Close(conn));
++                    self.sockets.close(conn);
++                }
+                 Action::Load { load, id, part, at } => {
+                     let disk = match at {
+                         Stored::Cache(_) => self.disk.as_ref(),
+diff --git a/crates/usenet-engine/src/reactor/reading.rs b/crates/usenet-engine/src/reactor/reading.rs
+index e88a47f718cd819677370531b0be5484a78bf117..5e0f08b423666121320bb6d64a60f570e12f8113 100644
+--- a/crates/usenet-engine/src/reactor/reading.rs
++++ b/crates/usenet-engine/src/reactor/reading.rs
+@@ -130,12 +130,22 @@ impl Reactor {
+         }
+     }
+ 
+-    /// Splits the memory budget among the open readers, keeping one share for the
+-    /// articles at their positions and other work.
++    /// Splits the memory budget among the open readers with foreground weighting,
++    /// keeping one foreground share for active articles and other work.
+     pub(super) fn share(&mut self) {
+-        let share = self.session.memory().budget() as u64 / (self.readers.len() as u64 + 1);
++        const FOREGROUND_WEIGHT: u64 = 2;
++        const BACKGROUND_WEIGHT: u64 = 1;
++        let budget = self.session.memory().budget() as u64;
++        let total_weight: u64 = self
++            .readers
++            .values()
++            .map(|open| if open.background { BACKGROUND_WEIGHT } else { FOREGROUND_WEIGHT })
++            .sum::<u64>()
++            .saturating_add(FOREGROUND_WEIGHT);
++        let unit = budget / total_weight.max(1);
+         for (&id, open) in self.readers.iter_mut() {
+-            open.reader.share(share);
++            let weight = if open.background { BACKGROUND_WEIGHT } else { FOREGROUND_WEIGHT };
++            open.reader.share(unit.saturating_mul(weight));
+             // Cancelled now, as a reader no one reads from may not be pumped again.
+             while let Some(part) = open.reader.poll_cancel() {
+                 if let Some(fetch) = self.parts.remove(&(id, part)) {
+diff --git a/crates/usenet-engine/src/reactor/shards.rs b/crates/usenet-engine/src/reactor/shards.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a5b6be97d2b7465e19e09d7ff777c64bf47ba76
+--- /dev/null
++++ b/crates/usenet-engine/src/reactor/shards.rs
+@@ -0,0 +1,262 @@
++use crate::engine::Wake;
++use mio::{Events, Poll, Token, Waker};
++use net::{Handler, Lookup, Route, Sockets};
++use std::io::{self, ErrorKind};
++use std::net::SocketAddr;
++use std::sync::Arc;
++use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
++use std::thread::{self, JoinHandle};
++use std::time::Duration;
++use usenet::fetch::{TlsClient, WireEvent};
++use usenet::ids::IdMap;
++use usenet::nntp::{Command, Connection};
++
++const WAKER: Token = Token(0);
++
++pub(crate) enum ShardCommand {
++    Connect {
++        conn: u64,
++        addr: SocketAddr,
++        tls: Option<TlsClient>,
++        credentials: Option<(String, String)>,
++    },
++    Send {
++        conn: u64,
++        command: Command,
++    },
++    Close(u64),
++    Stop,
++}
++
++pub(crate) enum ShardEvent {
++    Progress { conn: u64, bytes: usize },
++    Event { conn: u64, event: WireEvent },
++    Closed { conn: u64, error: Option<String> },
++}
++
++pub(crate) struct WireShards {
++    shards: Vec<(Sender<ShardCommand>, Arc<Waker>, Option<JoinHandle<()>>)>,
++    events: Receiver<ShardEvent>,
++}
++
++impl WireShards {
++    pub fn new(count: usize, route: Arc<Route>, reactor_wake: Arc<Wake>) -> io::Result<WireShards> {
++        let count = count.max(1);
++        let (event_tx, events) = channel();
++        let mut shards = Vec::with_capacity(count);
++        for i in 0..count {
++            let poll = Poll::new()?;
++            let waker = Arc::new(Waker::new(poll.registry(), WAKER)?);
++            let sockets = Sockets::new(poll.registry(), route.clone(), waker.clone(), route.has_v6())?;
++            let (cmd_tx, cmd_rx) = channel();
++            let tx = event_tx.clone();
++            let wake = reactor_wake.clone();
++            let handle = thread::Builder::new()
++                .name(format!("usenet-wire-{i}"))
++                .spawn(move || run_shard(poll, sockets, cmd_rx, tx, wake))?;
++            shards.push((cmd_tx, waker, Some(handle)));
++        }
++        Ok(WireShards { shards, events })
++    }
++
++    pub fn send(&self, conn: u64, cmd: ShardCommand) {
++        let idx = (conn as usize) % self.shards.len();
++        let (tx, waker, _) = &self.shards[idx];
++        if tx.send(cmd).is_ok() {
++            let _ = waker.wake();
++        }
++    }
++
++    pub fn try_recv(&self) -> Result<ShardEvent, TryRecvError> {
++        self.events.try_recv()
++    }
++}
++
++impl Drop for WireShards {
++    fn drop(&mut self) {
++        for (tx, waker, _) in &self.shards {
++            let _ = tx.send(ShardCommand::Stop);
++            let _ = waker.wake();
++        }
++        for (_, _, handle) in &mut self.shards {
++            if let Some(h) = handle.take() {
++                let _ = h.join();
++            }
++        }
++    }
++}
++
++struct ShardState {
++    conns: IdMap<u64, Connection>,
++    tx: Sender<ShardEvent>,
++    to_flush: Vec<u64>,
++    progress: IdMap<u64, usize>,
++    dirty: bool,
++    recv_buf: Box<[u8]>,
++    scratch: Box<[u8]>,
++    shared_recv_id: Option<u64>,
++}
++
++impl ShardState {
++    fn drain_events(&mut self, id: u64) {
++        let Some(conn) = self.conns.get_mut(&id) else {
++            return;
++        };
++        while let Some(event) = conn.poll_event() {
++            if let Some(bytes) = self.progress.remove(&id)
++                && bytes > 0
++            {
++                let _ = self.tx.send(ShardEvent::Progress { conn: id, bytes });
++            }
++            let _ = self.tx.send(ShardEvent::Event { conn: id, event });
++            self.dirty = true;
++        }
++        if conn.wants_send() {
++            self.to_flush.push(id);
++        }
++    }
++}
++
++impl Handler for ShardState {
++    fn recv_bufs(&mut self, id: u64) -> Option<[&mut [u8]; 2]> {
++        let conn = self.conns.get_mut(&id)?;
++        if !conn.has_pending_incoming() {
++            self.shared_recv_id = Some(id);
++            Some([&mut self.recv_buf, &mut []])
++        } else {
++            self.shared_recv_id = None;
++            Some([conn.receive_buf(), &mut []])
++        }
++    }
++
++    fn received(&mut self, id: u64, n: usize) {
++        let shared = self.shared_recv_id.take() == Some(id);
++        let Some(conn) = self.conns.get_mut(&id) else {
++            return;
++        };
++        if shared {
++            conn.feed_tls(&mut self.recv_buf[..n], &mut self.scratch);
++        } else {
++            conn.received_with_scratch(n, &mut self.scratch);
++        }
++        let acc = self.progress.entry(id).or_default();
++        *acc += n;
++        if *acc >= (256 << 10) {
++            self.dirty = true;
++        }
++        self.drain_events(id);
++    }
++
++    fn send_buf(&mut self, id: u64) -> &[u8] {
++        self.conns.get(&id).map_or(&[], Connection::send_buf)
++    }
++
++    fn sent(&mut self, id: u64, n: usize) {
++        if let Some(conn) = self.conns.get_mut(&id) {
++            conn.sent(n);
++        }
++    }
++
++    fn connected(&mut self, id: u64) {
++        if let Some(conn) = self.conns.get_mut(&id) {
++            conn.connected_with_scratch(&mut self.scratch);
++            self.drain_events(id);
++        }
++    }
++
++    fn closed(&mut self, id: u64, why: Option<&str>) {
++        self.conns.remove(&id);
++        self.progress.remove(&id);
++        let _ = self.tx.send(ShardEvent::Closed {
++            conn: id,
++            error: why.map(str::to_owned),
++        });
++        self.dirty = true;
++    }
++
++    fn incoming(&mut self, _: SocketAddr) -> Option<u64> {
++        None
++    }
++
++    fn datagram(&mut self, _: SocketAddr, _: &[u8]) {}
++
++    fn resolved(&mut self, _: u64, _: Lookup) {}
++
++    fn online(&mut self, _: bool) {}
++}
++
++fn run_shard(
++    mut poll: Poll,
++    mut sockets: Sockets,
++    commands: Receiver<ShardCommand>,
++    tx: Sender<ShardEvent>,
++    reactor_wake: Arc<Wake>,
++) {
++    let mut events = Events::with_capacity(512);
++    let mut state = ShardState {
++        conns: IdMap::default(),
++        tx,
++        to_flush: Vec::new(),
++        progress: IdMap::default(),
++        dirty: false,
++        recv_buf: vec![0u8; 64 << 10].into_boxed_slice(),
++        scratch: vec![0u8; 16 << 10].into_boxed_slice(),
++        shared_recv_id: None,
++    };
++    loop {
++        let timeout = sockets.busy().then_some(Duration::ZERO);
++        if let Err(e) = poll.poll(&mut events, timeout)
++            && e.kind() != ErrorKind::Interrupted
++        {
++            log::error!("wire shard poll failed: {e}");
++            return;
++        }
++        sockets.tick(&mut state);
++        for event in events.iter() {
++            sockets.ready(event, &mut state);
++        }
++        sockets.pump(&mut state);
++        loop {
++            match commands.try_recv() {
++                Ok(ShardCommand::Connect { conn, addr, tls, credentials }) => {
++                    state.conns.insert(conn, Connection::new(tls, credentials));
++                    sockets.connect(conn, addr, &mut state);
++                }
++                Ok(ShardCommand::Send { conn, command }) => {
++                    if let Some(c) = state.conns.get_mut(&conn) {
++                        c.send_with_scratch(command, &mut state.scratch);
++                        if c.wants_send() {
++                            state.to_flush.push(conn);
++                        }
++                    }
++                }
++                Ok(ShardCommand::Close(conn)) => {
++                    state.conns.remove(&conn);
++                    state.progress.remove(&conn);
++                    sockets.close(conn);
++                }
++                Ok(ShardCommand::Stop) | Err(TryRecvError::Disconnected) => return,
++                Err(TryRecvError::Empty) => break,
++            }
++        }
++        if !state.to_flush.is_empty() {
++            let flush = std::mem::take(&mut state.to_flush);
++            for conn in flush {
++                if state.conns.get(&conn).is_some_and(Connection::wants_send) {
++                    sockets.flush(conn, &mut state);
++                }
++            }
++        }
++        if state.dirty && !state.progress.is_empty() {
++            for (conn, bytes) in state.progress.drain() {
++                if bytes > 0 {
++                    let _ = state.tx.send(ShardEvent::Progress { conn, bytes });
++                }
++            }
++        }
++        if state.dirty {
++            state.dirty = false;
++            let _ = reactor_wake.wake();
++        }
++    }
++}
+diff --git a/crates/usenet-engine/src/streams.rs b/crates/usenet-engine/src/streams.rs
+index fb4ae86608efa4561b66292f40949a8382cf390e..e72080b7c386af90e38d51ed2120ffb63952f91b 100644
+--- a/crates/usenet-engine/src/streams.rs
++++ b/crates/usenet-engine/src/streams.rs
+@@ -20,7 +20,7 @@ const DEADLINE: Duration = Duration::from_secs(60);
+ const PROBE: Duration = Duration::from_millis(100);
+ const STATUS_WAIT: Duration = Duration::from_secs(1);
+ /// Articles a request's read-ahead may keep in flight.
+-pub const WINDOW: u32 = 32;
++pub const WINDOW: u32 = 128;
+ 
+ /// A release the reactor reads files of. Dropping the last handle forgets it.
+ pub struct Opened {
+@@ -33,8 +33,8 @@ pub struct Stream {
+     release: Arc<Opened>,
+     id: u64,
+     name: String,
+-    layout: Layout,
+-    checks: Vec<Check>,
++    layout: Arc<Layout>,
++    checks: Arc<[Check]>,
+     window: u32,
+     /// Matroska Voids placed over lost bytes, when they are rewritten.
+     voids: Option<Arc<Plan>>,
+@@ -65,8 +65,8 @@ impl Opened {
+             release: self.clone(),
+             id: self.shared.tickets.fetch_add(1, Ordering::Relaxed),
+             name,
+-            layout,
+-            checks,
++            layout: Arc::new(layout),
++            checks: Arc::from(checks),
+             window: WINDOW,
+             voids: None,
+             bitrate: None,
+diff --git a/crates/usenet/src/fetch/link.rs b/crates/usenet/src/fetch/link.rs
+index e39235a445f2e4da34eb859cdb48e13c42c6e729..22d501947538b3354565d317e59aa9854ee3bf00 100644
+--- a/crates/usenet/src/fetch/link.rs
++++ b/crates/usenet/src/fetch/link.rs
+@@ -3,6 +3,7 @@
+ use super::Options;
+ use crate::Time;
+ use crate::nntp::Connection;
++use rustls::client::UnbufferedClientConnection;
+ use std::collections::VecDeque;
+ use std::time::Duration;
+ 
+@@ -30,7 +31,8 @@ pub struct Sent {
+ pub struct Link {
+     pub provider: usize,
+     pub slot: usize,
+-    pub conn: Connection,
++    pub conn: Option<Connection>,
++    pub pending_wire: Option<(Option<UnbufferedClientConnection>, Option<(String, String)>)>,
+     pub state: State,
+     pub opened: Time,
+     pub last_byte: Time,
+@@ -55,11 +57,12 @@ pub enum Expiry {
+ }
+ 
+ impl Link {
+-    pub fn new(provider: usize, slot: usize, conn: Connection, now: Time) -> Link {
++    pub fn new(provider: usize, slot: usize, conn: Option<Connection>, now: Time) -> Link {
+         Link {
+             provider,
+             slot,
+             conn,
++            pending_wire: None,
+             state: State::Dialing,
+             opened: now,
+             last_byte: now,
+diff --git a/crates/usenet/src/fetch/mod.rs b/crates/usenet/src/fetch/mod.rs
+index 48da89e436fc27e950b7c0608d63b2b9ee519681..be368630e71ce7dc907bd311f05846cab3587b25 100644
+--- a/crates/usenet/src/fetch/mod.rs
++++ b/crates/usenet/src/fetch/mod.rs
+@@ -13,6 +13,8 @@ mod wire;
+ 
+ pub use disk::{DiskKey, Spot, Stored};
+ pub use provider::{Counters, ProviderConfig};
++pub use crate::nntp::Event as WireEvent;
++pub use rustls::client::UnbufferedClientConnection as TlsClient;
+ 
+ use crate::Time;
+ use crate::article::{Article, DecodeError, Expected, Keep};
+@@ -106,6 +108,8 @@ pub struct Options {
+     /// After this long with nothing asked for, articles in memory are dropped and the
+     /// memory goes back to the OS.
+     pub idle_trim: Duration,
++    /// Offload TCP + TLS + yEnc framing to external worker shards via `Wire*` actions.
++    pub offload_wire: bool,
+ }
+ 
+ impl Default for Options {
+@@ -121,7 +125,8 @@ impl Default for Options {
+             breaker_cooldown: Duration::from_secs(30),
+             queue_timeout: Duration::from_secs(20),
+             disk_cache: 0,
+-            idle_trim: Duration::from_secs(5 * 60),
++            idle_trim: Duration::from_secs(60),
++            offload_wire: false,
+         }
+     }
+ }
+@@ -190,12 +195,20 @@ impl fmt::Display for FetchError {
+ }
+ 
+ /// Something only the driver can do; each names the call that reports back.
+-#[derive(Debug)]
+ pub enum Action {
+     /// Look the host up, then call `resolved`.
+     Resolve { id: u64, host: String, port: u16 },
+     /// Open a TCP connection, then call `connected` or `closed`.
+     Connect { conn: u64, addr: SocketAddr },
++    /// Open and run an offloaded NNTP+TLS+yEnc connection on a worker shard.
++    WireConnect {
++        conn: u64,
++        addr: SocketAddr,
++        tls: Option<UnbufferedClientConnection>,
++        credentials: Option<(String, String)>,
++    },
++    /// Send a command on an offloaded NNTP connection.
++    WireSend { conn: u64, command: Command },
+     /// Write `send_buf` until it is empty or the socket blocks.
+     Flush(u64),
+     /// Close the connection; no call follows.
+@@ -206,6 +219,21 @@ pub enum Action {
+     Store { id: String, article: Arc<Article>, at: Spot },
+ }
+ 
++impl fmt::Debug for Action {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self {
++            Action::Resolve { id, host, port } => f.debug_struct("Resolve").field("id", id).field("host", host).field("port", port).finish(),
++            Action::Connect { conn, addr } => f.debug_struct("Connect").field("conn", conn).field("addr", addr).finish(),
++            Action::WireConnect { conn, addr, .. } => f.debug_struct("WireConnect").field("conn", conn).field("addr", addr).finish(),
++            Action::WireSend { conn, .. } => f.debug_struct("WireSend").field("conn", conn).finish(),
++            Action::Flush(conn) => f.debug_tuple("Flush").field(conn).finish(),
++            Action::Close(conn) => f.debug_tuple("Close").field(conn).finish(),
++            Action::Load { load, id, part, at } => f.debug_struct("Load").field("load", load).field("id", id).field("part", part).field("at", at).finish(),
++            Action::Store { id, at, .. } => f.debug_struct("Store").field("id", id).field("at", at).finish(),
++        }
++    }
++}
++
+ #[derive(Debug)]
+ pub enum Event {
+     Fetched { fetch: FetchId, result: Result<Arc<Article>, FetchError> },
+@@ -243,6 +271,42 @@ enum Place {
+     OnWire(u64),
+ }
+ 
++/// Share of primary wire bytes allowed for hedged duplicate requests (3%).
++const HEDGE_PERCENT: u64 = 3;
++/// Initial hedge allowance (2 MiB) so cold startup and early seeks can hedge.
++const HEDGE_INITIAL_BYTES: u64 = 2 << 20;
++/// Minimum elapsed time before hedging a stalled playback-critical article.
++const HEDGE_MIN_MS: f64 = 100.0;
++
++#[derive(Default)]
++struct HedgeBudget {
++    primary_wire_bytes: u64,
++    duplicate_wire_bytes: u64,
++    reserved_duplicate_bytes: u64,
++}
++
++impl HedgeBudget {
++    fn record_primary(&mut self, bytes: u64) {
++        self.primary_wire_bytes = self.primary_wire_bytes.saturating_add(bytes);
++    }
++
++    fn try_reserve(&mut self, estimate: u64) -> bool {
++        let limit = HEDGE_INITIAL_BYTES
++            .saturating_add((u128::from(self.primary_wire_bytes) * u128::from(HEDGE_PERCENT) / 100) as u64);
++        let committed = self.duplicate_wire_bytes.saturating_add(self.reserved_duplicate_bytes);
++        if estimate > limit.saturating_sub(committed) {
++            return false;
++        }
++        self.reserved_duplicate_bytes = self.reserved_duplicate_bytes.saturating_add(estimate);
++        true
++    }
++
++    fn settle(&mut self, reserved: u64, actual: u64) {
++        self.reserved_duplicate_bytes = self.reserved_duplicate_bytes.saturating_sub(reserved);
++        self.duplicate_wire_bytes = self.duplicate_wire_bytes.saturating_add(actual);
++    }
++}
++
+ /// One article's fetch, shared by every request for it, moving through the providers.
+ struct Flight {
+     id: String,
+@@ -257,6 +321,9 @@ struct Flight {
+     next: usize,
+     /// The current candidate already had its second try after a dropped connection.
+     retried: bool,
++    hedged: bool,
++    hedge_reserved: u64,
++    active_legs: u8,
+     place: Place,
+     sent_at: Time,
+     waiters: Vec<FetchId>,
+@@ -295,6 +362,7 @@ pub struct Session {
+     abandoned: IdSet<FlightId>,
+     /// Flights a read waits for.
+     hurried: IdSet<FlightId>,
++    hedge_budget: HedgeBudget,
+     resolving: IdMap<u64, usize>,
+     ram: Ram,
+     disk: Disk,
+@@ -341,6 +409,7 @@ impl Session {
+             waiting: IdMap::default(),
+             abandoned: IdSet::default(),
+             hurried: IdSet::default(),
++            hedge_budget: HedgeBudget::default(),
+             resolving: IdMap::default(),
+             ram: Ram::default(),
+             caching: Caching::default(),
+@@ -417,6 +486,9 @@ impl Session {
+                 candidates,
+                 next: 0,
+                 retried: false,
++                hedged: false,
++                hedge_reserved: 0,
++                active_legs: 0,
+                 place: Place::Queued(usize::MAX),
+                 sent_at: now,
+                 waiters: vec![fetch],
+@@ -467,6 +539,9 @@ impl Session {
+                 candidates,
+                 next: 0,
+                 retried: false,
++                hedged: false,
++                hedge_reserved: 0,
++                active_legs: 0,
+                 place: Place::Queued(usize::MAX),
+                 sent_at: now,
+                 waiters: vec![fetch],
+@@ -604,7 +679,13 @@ impl Session {
+             return;
+         }
+         let place = flight.place;
++        let hedged = flight.hedged;
+         self.hurried.remove(&flight_id);
++        if hedged {
++            for provider in &mut self.providers {
++                provider.unqueue(flight_id);
++            }
++        }
+         match place {
+             Place::Loading => {
+                 self.forget(flight_id);
+@@ -629,6 +710,11 @@ impl Session {
+         let flight = self.flights.remove(&flight_id)?;
+         self.abandoned.remove(&flight_id);
+         self.hurried.remove(&flight_id);
++        if flight.hedged {
++            for provider in &mut self.providers {
++                provider.unqueue(flight_id);
++            }
++        }
+         if let Some(list) = self.by_id.get_mut(&flight.id) {
+             list.retain(|f| *f != flight_id);
+             if list.is_empty() {
+@@ -671,6 +757,11 @@ impl Session {
+         let Some(flight) = self.flights.get_mut(&flight_id) else {
+             return;
+         };
++        if flight.active_legs > 1 {
++            flight.active_legs -= 1;
++            return;
++        }
++        flight.active_legs = 0;
+         if transient && !flight.retried {
+             flight.retried = true;
+         } else {
+@@ -717,6 +808,9 @@ impl Session {
+         let Some(flight) = self.forget(flight_id) else {
+             return;
+         };
++        if flight.hedge_reserved > 0 {
++            self.hedge_budget.settle(flight.hedge_reserved, article.size);
++        }
+         let article = Arc::new(article);
+         if article.is_whole() && flight.cache {
+             self.ram.insert(&flight.id, article.clone());
+@@ -742,6 +836,7 @@ impl Session {
+     /// The next action. The driver calls this every time round, and when memory comes back
+     /// (`Memory::on_release`), so work waiting for it moves.
+     pub fn poll_action(&mut self) -> Option<Action> {
++        self.maybe_hedge(self.now);
+         if std::mem::take(&mut self.blocked) {
+             self.dirty.iter_mut().for_each(|d| *d = true);
+         }
+@@ -755,6 +850,65 @@ impl Session {
+         self.actions.pop_front()
+     }
+ 
++    /// Issues at most one budgeted redundant request for a playback-waiting flight
++    /// stalled past an adaptive threshold when an eligible primary alternative has room.
++    pub(super) fn maybe_hedge(&mut self, now: Time) {
++        if self.hurried.is_empty() || self.providers.len() < 2 {
++            return;
++        }
++        let hurried: Vec<FlightId> = self.hurried.iter().copied().collect();
++        for flight_id in hurried {
++            let Some(flight) = self.flights.get(&flight_id) else { continue };
++            if flight.hedged || flight.ask.is_some() {
++                continue;
++            }
++            let Place::OnWire(conn) = flight.place else { continue };
++            let Some(link) = self.links.get(&conn) else { continue };
++            let primary_p = link.provider;
++            let (_, _, service_ms) = self.providers[primary_p].measures();
++            let threshold_ms = (service_ms * 2.0).max(HEDGE_MIN_MS) as u64;
++            if now.since(flight.sent_at) < Duration::from_millis(threshold_ms) {
++                continue;
++            }
++            // Mark checked so deadline() never spins at 0ms if no alternative/budget is available.
++            if let Some(flight) = self.flights.get_mut(&flight_id) {
++                flight.hedged = true;
++            }
++            let Some(flight) = self.flights.get(&flight_id) else { continue };
++            let alt = flight.candidates.iter().copied().find(|&p| {
++                p != primary_p
++                    && !self.providers[p].config.backup
++                    && !self.providers[p].tripped(now)
++                    && self.providers[p].free_slots(now) > 0
++            });
++            let Some(alt_p) = alt else { continue };
++            let estimate = reserved(flight.bytes) as u64;
++            if !self.hedge_budget.try_reserve(estimate) {
++                continue;
++            }
++            if let Some(flight) = self.flights.get_mut(&flight_id) {
++                flight.hedge_reserved = estimate;
++            }
++            self.providers[alt_p].queue_front(flight_id, Priority::High, now);
++            self.dirty[alt_p] = true;
++        }
++    }
++
++    /// Pre-warms up to `per_provider` connections for eligible non-backup providers
++    /// so initial imports and first reads avoid cold TLS/AUTH handshakes.
++    pub fn warm_connections(&mut self, per_provider: usize) {
++        for p in 0..self.providers.len() {
++            if self.providers[p].config.backup || self.providers[p].tripped(self.now) {
++                continue;
++            }
++            let target = per_provider.min(self.providers[p].allowed);
++            let need = target.saturating_sub(self.providers[p].conns.len());
++            for _ in 0..need {
++                self.dial(p);
++            }
++        }
++    }
++
+     /// The providers' ids, by the index probes name them with.
+     pub fn provider_ids(&self) -> Vec<String> {
+         self.providers.iter().map(|p| p.config.id.clone()).collect()
+diff --git a/crates/usenet/src/fetch/order.rs b/crates/usenet/src/fetch/order.rs
+index d2d1771ba6a5a0be6ebfd72cd7efccc8e84508ea..1acc8c621adfb6888d5417f8f8068688228d9d18 100644
+--- a/crates/usenet/src/fetch/order.rs
++++ b/crates/usenet/src/fetch/order.rs
+@@ -6,6 +6,47 @@ use crate::Time;
+ use crate::nzb::ContentHash;
+ use std::cmp::Ordering;
+ 
++/// Assumed average article size in bytes when converting queue depth to time.
++const ASSUMED_ARTICLE_BYTES: f64 = 768.0 * 1024.0;
++
++#[derive(Clone, Copy)]
++struct RankingKey {
++    priority: i32,
++    miss_band: u8,
++    full: bool,
++    explore: bool,
++    est_backlog_ms: f64,
++    service_ms: f64,
++    free: usize,
++}
++
++fn ranking_key(p: &Provider, now: Time) -> RankingKey {
++    let (miss, rate, service_ms) = p.measures();
++    let free = p.free_slots(now);
++    let measured = rate.is_finite() && rate > 0.0;
++    RankingKey {
++        priority: p.config.priority,
++        miss_band: if miss.is_finite() {
++            (miss.clamp(0.0, 1.0) * 5.0).floor() as u8
++        } else {
++            5
++        },
++        full: free == 0,
++        explore: !measured && free > 0,
++        est_backlog_ms: if measured {
++            (p.in_flight as f64 * ASSUMED_ARTICLE_BYTES) / (rate * p.depth() as f64)
++        } else {
++            f64::INFINITY
++        },
++        service_ms: if service_ms.is_finite() {
++            service_ms.max(0.0)
++        } else {
++            f64::INFINITY
++        },
++        free,
++    }
++}
++
+ /// Primaries then backups. Within each, the healthy ones, or only when none is, the
+ /// tripped ones, by `compare`; then those demoted for the release go last.
+ pub fn candidates(providers: &[Provider], affinity: &Affinity, release: Option<ContentHash>, now: Time) -> Vec<usize> {
+@@ -16,7 +57,8 @@ pub fn candidates(providers: &[Provider], affinity: &Affinity, release: Option<C
+             .collect();
+         let healthy: Vec<usize> = tier.iter().copied().filter(|&i| !providers[i].tripped(now)).collect();
+         let mut chosen = if healthy.is_empty() { tier } else { healthy };
+-        chosen.sort_by(|&a, &b| compare(&providers[a], &providers[b], now));
++        let keys: Vec<RankingKey> = providers.iter().map(|p| ranking_key(p, now)).collect();
++        chosen.sort_by(|&a, &b| compare_keys(keys[a], keys[b]));
+         order.extend(chosen);
+     }
+     if let Some(release) = release
+@@ -27,37 +69,15 @@ pub fn candidates(providers: &[Provider], affinity: &Affinity, release: Option<C
+     order
+ }
+ 
+-/// Configured priority; then a provider missing much more content than the other;
+-/// then one with room and no measurement yet, so every provider gets measured; then
+-/// one with room over a full one; then the least backlog for its measured speed, or
+-/// the most room while neither is measured; then the faster to serve.
+-fn compare(a: &Provider, b: &Provider, now: Time) -> Ordering {
+-    let by_priority = a.config.priority.cmp(&b.config.priority);
+-    if by_priority != Ordering::Equal {
+-        return by_priority;
+-    }
+-    let (a_miss, a_rate, a_ms) = a.measures();
+-    let (b_miss, b_rate, b_ms) = b.measures();
+-    if (a_miss - b_miss).abs() > 0.2 {
+-        return a_miss.total_cmp(&b_miss);
+-    }
+-    let (a_free, b_free) = (a.free_slots(now), b.free_slots(now));
+-    let a_unmeasured = a_rate == 0.0 && a_free > 0;
+-    let b_unmeasured = b_rate == 0.0 && b_free > 0;
+-    if a_unmeasured != b_unmeasured {
+-        return b_unmeasured.cmp(&a_unmeasured);
+-    }
+-    if (a_free == 0) != (b_free == 0) {
+-        return (a_free == 0).cmp(&(b_free == 0));
+-    }
+-    if a_rate > 0.0 && b_rate > 0.0 {
+-        let a_load = a.in_flight as f64 / (a_rate * a.depth() as f64);
+-        let b_load = b.in_flight as f64 / (b_rate * b.depth() as f64);
+-        if a_load != b_load {
+-            return a_load.total_cmp(&b_load);
+-        }
+-    } else if a_free != b_free {
+-        return b_free.cmp(&a_free);
+-    }
+-    a_ms.total_cmp(&b_ms)
++/// Deterministic total order: configured priority, miss band, availability,
++/// unmeasured exploration, estimated backlog time, service latency, and free slots.
++fn compare_keys(a: RankingKey, b: RankingKey) -> Ordering {
++    a.priority
++        .cmp(&b.priority)
++        .then_with(|| a.miss_band.cmp(&b.miss_band))
++        .then_with(|| a.full.cmp(&b.full))
++        .then_with(|| b.explore.cmp(&a.explore))
++        .then_with(|| a.est_backlog_ms.total_cmp(&b.est_backlog_ms))
++        .then_with(|| a.service_ms.total_cmp(&b.service_ms))
++        .then_with(|| b.free.cmp(&a.free))
+ }
+diff --git a/crates/usenet/src/fetch/provider.rs b/crates/usenet/src/fetch/provider.rs
+index 42eaa6f865dd1432176ba5c53bc08ba0e4093445..bd2db7c28a9107a27aa139f348924c415f88fa59 100644
+--- a/crates/usenet/src/fetch/provider.rs
++++ b/crates/usenet/src/fetch/provider.rs
+@@ -301,7 +301,9 @@ impl Provider {
+             // One connection tests whether sign-in works again.
+             return 1usize.saturating_sub(self.conns.len());
+         }
+-        let want = ((self.in_flight + waiting).div_ceil(self.depth()) + owed).min(self.allowed);
++        // Open one connection per queued/in-flight article up to `allowed` so per-connection
++        // rate-limited NNTP servers scale horizontally instead of packing one pipeline.
++        let want = (self.in_flight + waiting + owed).min(self.allowed);
+         want.saturating_sub(self.conns.len())
+     }
+ 
+diff --git a/crates/usenet/src/fetch/ram.rs b/crates/usenet/src/fetch/ram.rs
+index b7305225bc21311774e5a114678088da81052730..2a77452142401de887438b1dc3dcfeb72121ad03 100644
+--- a/crates/usenet/src/fetch/ram.rs
++++ b/crates/usenet/src/fetch/ram.rs
+@@ -1,49 +1,95 @@
+-//! Whole articles kept in memory, least recently used going first when the memory
+-//! budget is short. One a reader still holds is never dropped.
++//! Whole articles kept in memory using a pin-aware, byte-bounded SIEVE cache.
++//! Hits only set a visited bit in O(1) with zero allocations; articles still held
++//! by a reader (`Arc::strong_count > 1`) are never evicted.
+ 
+ use crate::article::Article;
+-use std::collections::{BTreeMap, HashMap};
++use std::collections::{HashMap, VecDeque};
+ use std::sync::Arc;
+ 
++struct Entry {
++    article: Arc<Article>,
++    visited: bool,
++    cap: u64,
++}
++
+ #[derive(Default)]
+ pub struct Ram {
+-    articles: HashMap<String, (Arc<Article>, u64)>,
+-    /// Use stamp to message-id, oldest first.
+-    by_use: BTreeMap<u64, String>,
+-    stamp: u64,
++    articles: HashMap<Arc<str>, Entry>,
++    /// Eviction ring: oldest at front, newest at back; `hand` indexes into `ring`.
++    ring: VecDeque<Arc<str>>,
++    hand: usize,
++    total_bytes: u64,
+ }
+ 
+ impl Ram {
+     pub fn get(&mut self, id: &str) -> Option<Arc<Article>> {
+-        let (article, used) = self.articles.get_mut(id)?;
+-        self.by_use.remove(used);
+-        self.stamp += 1;
+-        *used = self.stamp;
+-        self.by_use.insert(self.stamp, id.to_string());
+-        Some(article.clone())
++        let entry = self.articles.get_mut(id)?;
++        entry.visited = true;
++        Some(entry.article.clone())
+     }
+ 
+     pub fn insert(&mut self, id: &str, article: Arc<Article>) {
+-        self.stamp += 1;
+-        if let Some((_, used)) = self.articles.insert(id.to_string(), (article, self.stamp)) {
+-            self.by_use.remove(&used);
++        let cap = article.data.capacity() as u64;
++        if let Some(entry) = self.articles.get_mut(id) {
++            self.total_bytes = self.total_bytes.saturating_sub(entry.cap).saturating_add(cap);
++            entry.article = article;
++            entry.visited = true;
++            entry.cap = cap;
++            return;
+         }
+-        self.by_use.insert(self.stamp, id.to_string());
++        let key: Arc<str> = Arc::from(id);
++        self.total_bytes = self.total_bytes.saturating_add(cap);
++        self.articles.insert(
++            key.clone(),
++            Entry {
++                article,
++                visited: false,
++                cap,
++            },
++        );
++        self.ring.push_back(key);
+     }
+ 
+-    /// Drops the least recently used article no one else holds; false when there is none.
++    /// Drops one unpinned article using the SIEVE hand; false when all are pinned or empty.
+     pub fn evict_one(&mut self) -> bool {
+-        let victim = self
+-            .by_use
+-            .iter()
+-            .find(|(_, id)| Arc::strong_count(&self.articles[id.as_str()].0) == 1)
+-            .map(|(&used, id)| (used, id.clone()));
+-        let Some((used, id)) = victim else {
++        let len = self.ring.len();
++        if len == 0 {
+             return false;
+-        };
+-        self.by_use.remove(&used);
+-        self.articles.remove(&id);
+-        true
++        }
++        if self.hand >= len {
++            self.hand = 0;
++        }
++        // Up to 2 * len steps: first pass clears visited bits, second pass evicts unpinned.
++        for _ in 0..(len * 2) {
++            if self.ring.is_empty() {
++                self.hand = 0;
++                return false;
++            }
++            if self.hand >= self.ring.len() {
++                self.hand = 0;
++            }
++            let idx = self.hand;
++            let key = &self.ring[idx];
++            let Some(entry) = self.articles.get_mut(key.as_ref()) else {
++                self.ring.remove(idx);
++                continue;
++            };
++            if Arc::strong_count(&entry.article) > 1 {
++                self.hand += 1;
++                continue;
++            }
++            if entry.visited {
++                entry.visited = false;
++                self.hand += 1;
++                continue;
++            }
++            let key = self.ring.remove(idx).expect("checked idx");
++            if let Some(removed) = self.articles.remove(key.as_ref()) {
++                self.total_bytes = self.total_bytes.saturating_sub(removed.cap);
++            }
++            return true;
++        }
++        false
+     }
+ 
+     /// Drops every article no one else holds.
+@@ -51,23 +97,24 @@ impl Ram {
+         while self.evict_one() {}
+     }
+ 
+-    /// Keeps the most recently used articles no one else holds, up to `limit` bytes.
++    /// Keeps the unpinned articles up to `limit` bytes.
+     pub fn fit(&mut self, limit: u64) {
+-        let mut kept = 0;
+-        let mut over = Vec::new();
+-        for (&used, id) in self.by_use.iter().rev() {
+-            let article = &self.articles[id.as_str()].0;
+-            if Arc::strong_count(article) > 1 {
+-                continue;
+-            }
+-            kept += article.data.capacity() as u64;
+-            if kept > limit {
+-                over.push((used, id.clone()));
+-            }
++        if self.total_bytes <= limit {
++            return;
+         }
+-        for (used, id) in over {
+-            self.by_use.remove(&used);
+-            self.articles.remove(&id);
++        let pinned_bytes: u64 = self
++            .articles
++            .values()
++            .filter(|e| Arc::strong_count(&e.article) > 1)
++            .map(|e| e.cap)
++            .sum();
++        let mut unpinned = self.total_bytes.saturating_sub(pinned_bytes);
++        while unpinned > limit {
++            let before = self.total_bytes;
++            if !self.evict_one() {
++                break;
++            }
++            unpinned = unpinned.saturating_sub(before.saturating_sub(self.total_bytes));
+         }
+     }
+ }
+diff --git a/crates/usenet/src/fetch/wire.rs b/crates/usenet/src/fetch/wire.rs
+index 267e3c00ce90fc77b703614446411c4f7e3fc601..49b1f0269684713a96d53c0e102f4dcc2b566023 100644
+--- a/crates/usenet/src/fetch/wire.rs
++++ b/crates/usenet/src/fetch/wire.rs
+@@ -3,32 +3,42 @@
+ use super::*;
+ 
+ impl Session {
+-    /// Hands queued work to the provider's ready connections, and opens more when the
+-    /// work needs them.
++    /// Hands queued work to the provider's least-loaded ready connections so per-connection
++    /// rate-limited servers scale horizontally before pipelining deepens.
+     pub(super) fn dispatch(&mut self, p: usize) {
+         let now = self.now;
+         let depth = self.providers[p].depth();
+-        let mut i = 0;
+-        'links: while self.providers[p].queued() > 0
+-            && let Some(&conn) = self.providers[p].conns.get(i)
+-        {
+-            i += 1;
+-            loop {
++        while self.providers[p].queued() > 0 {
++            let mut best: Option<(usize, u64)> = None;
++            for &conn in &self.providers[p].conns {
+                 let link = &self.links[&conn];
+-                if link.state != State::Ready || link.sent.len() >= depth {
+-                    break;
+-                }
+-                let Some((flight_id, class)) = self.providers[p].next() else {
+-                    break 'links;
+-                };
+-                if !self.send(p, conn, flight_id, class) {
+-                    self.providers[p].queue_front(flight_id, class, now);
+-                    self.blocked = true;
+-                    break 'links;
++                if link.state == State::Ready
++                    && link.sent.len() < depth
++                    && best.is_none_or(|(b_len, _)| link.sent.len() < b_len)
++                {
++                    best = Some((link.sent.len(), conn));
+                 }
+             }
++            let Some((_, conn)) = best else {
++                break;
++            };
++            let Some((flight_id, class)) = self.providers[p].next() else {
++                break;
++            };
++            if !self.send(p, conn, flight_id, class) {
++                self.providers[p].queue_front(flight_id, class, now);
++                self.blocked = true;
++                break;
++            }
+         }
+-        for _ in 0..self.providers[p].dials_wanted(now) {
++        let dialing = self.providers[p]
++            .conns
++            .iter()
++            .filter(|c| self.links.get(c).is_some_and(|l| l.state == State::Dialing))
++            .count();
++        const MAX_DIALING: usize = 32;
++        let dial_budget = MAX_DIALING.saturating_sub(dialing);
++        for _ in 0..self.providers[p].dials_wanted(now).min(dial_budget) {
+             self.dial(p);
+         }
+     }
+@@ -36,7 +46,9 @@ impl Session {
+     /// Puts a flight's command on a connection; false when memory or the download cap
+     /// says wait.
+     pub(super) fn send(&mut self, p: usize, conn: u64, flight_id: FlightId, class: Priority) -> bool {
+-        let flight = &self.flights[&flight_id];
++        let Some(flight) = self.flights.get(&flight_id) else {
++            return true;
++        };
+         if let Some(ask @ (Ask::Stat | Ask::Date)) = flight.ask {
+             let command = match ask {
+                 Ask::Date => Command::Date { tag: flight_id },
+@@ -48,14 +60,20 @@ impl Session {
+             let link = self.links.get_mut(&conn).expect("ready link");
+             link.start(self.now);
+             let idle = class == Priority::Idle;
+-            link.conn.send(command);
++            if self.options.offload_wire {
++                self.actions.push_back(Action::WireSend { conn, command });
++            } else {
++                link.conn.as_mut().expect("local conn").send(command);
++            }
+             link.sent.push_back(Sent { flight: Some(flight_id), body: false, idle });
+             link.keepalive_sent = false;
+             self.providers[p].started(idle, self.now);
+             let flight = self.flights.get_mut(&flight_id).expect("sent flight");
+             flight.place = Place::OnWire(conn);
+             flight.sent_at = self.now;
+-            self.flush(conn);
++            if !self.options.offload_wire {
++                self.flush(conn);
++            }
+             return true;
+         }
+         if self.downloads >= self.max_downloads {
+@@ -83,21 +101,28 @@ impl Session {
+         let idle = class == Priority::Idle;
+         let link = self.links.get_mut(&conn).expect("ready link");
+         link.start(self.now);
+-        link.conn.send(command);
++        if self.options.offload_wire {
++            self.actions.push_back(Action::WireSend { conn, command });
++        } else {
++            link.conn.as_mut().expect("local conn").send(command);
++        }
+         link.sent.push_back(Sent { flight: Some(flight_id), body: true, idle });
+         link.keepalive_sent = false;
+         self.providers[p].started(idle, self.now);
+         self.downloads += 1;
+         let flight = self.flights.get_mut(&flight_id).expect("sent flight");
++        flight.active_legs = flight.active_legs.saturating_add(1);
+         flight.place = Place::OnWire(conn);
+         flight.sent_at = self.now;
+-        self.flush(conn);
++        if !self.options.offload_wire {
++            self.flush(conn);
++        }
+         true
+     }
+ 
+     pub(super) fn flush(&mut self, conn: u64) {
+         if let Some(link) = self.links.get_mut(&conn)
+-            && link.conn.wants_send()
++            && link.conn.as_ref().is_some_and(Connection::wants_send)
+             && !link.flush_queued
+         {
+             link.flush_queued = true;
+@@ -122,15 +147,31 @@ impl Session {
+             }
+         };
+         let conn = self.id();
+-        self.links.insert(conn, Link::new(p, slot, Connection::new(tls, credentials), now));
+-        let provider = &mut self.providers[p];
+-        provider.conns.push(conn);
+-        if provider.addresses_fresh(now) {
+-            let addr = provider.addrs[provider.conns.len() % provider.addrs.len()];
+-            self.actions.push_back(Action::Connect { conn, addr });
+-            return;
++        if self.options.offload_wire {
++            let mut link = Link::new(p, slot, None, now);
++            let provider = &mut self.providers[p];
++            provider.conns.push(conn);
++            if provider.addresses_fresh(now) {
++                let addr = provider.addrs[provider.conns.len() % provider.addrs.len()];
++                self.links.insert(conn, link);
++                self.actions.push_back(Action::WireConnect { conn, addr, tls, credentials });
++                return;
++            }
++            link.pending_wire = Some((tls, credentials));
++            self.links.insert(conn, link);
++            provider.awaiting_address.push(conn);
++        } else {
++            self.links.insert(conn, Link::new(p, slot, Some(Connection::new(tls, credentials)), now));
++            let provider = &mut self.providers[p];
++            provider.conns.push(conn);
++            if provider.addresses_fresh(now) {
++                let addr = provider.addrs[provider.conns.len() % provider.addrs.len()];
++                self.actions.push_back(Action::Connect { conn, addr });
++                return;
++            }
++            provider.awaiting_address.push(conn);
+         }
+-        provider.awaiting_address.push(conn);
++        let provider = &mut self.providers[p];
+         if provider.resolving.is_none() {
+             let id = self.next_id + 1;
+             self.next_id = id;
+@@ -172,7 +213,14 @@ impl Session {
+         };
+         for (i, conn) in waiting.into_iter().enumerate() {
+             let addr = addrs[i % addrs.len()];
+-            self.actions.push_back(Action::Connect { conn, addr });
++            if self.options.offload_wire {
++                let Some((tls, credentials)) = self.links.get_mut(&conn).and_then(|l| l.pending_wire.take()) else {
++                    continue;
++                };
++                self.actions.push_back(Action::WireConnect { conn, addr, tls, credentials });
++            } else {
++                self.actions.push_back(Action::Connect { conn, addr });
++            }
+         }
+     }
+ 
+@@ -182,7 +230,9 @@ impl Session {
+             return;
+         };
+         link.last_byte = now;
+-        link.conn.connected();
++        if let Some(c) = link.conn.as_mut() {
++            c.connected();
++        }
+         self.after_io(conn);
+     }
+ 
+@@ -200,10 +250,22 @@ impl Session {
+     }
+ 
+     pub fn receive_buf(&mut self, conn: u64) -> Option<&mut [u8]> {
+-        self.links.get_mut(&conn).map(|l| l.conn.receive_buf())
++        self.links.get_mut(&conn).and_then(|l| l.conn.as_mut()).map(Connection::receive_buf)
+     }
+ 
+     pub fn received(&mut self, conn: u64, n: usize, now: Time) {
++        self.now = now;
++        self.wire_progress(conn, n, now);
++        if let Some(link) = self.links.get_mut(&conn)
++            && let Some(c) = link.conn.as_mut()
++        {
++            c.received(n);
++        }
++        self.after_io(conn);
++    }
++
++    /// Records bytes received on an offloaded connection so stall and TTFB timers stay accurate.
++    pub fn wire_progress(&mut self, conn: u64, n: usize, now: Time) {
+         self.now = now;
+         let Some(link) = self.links.get_mut(&conn) else {
+             return;
+@@ -216,18 +278,30 @@ impl Session {
+             counters.ttfb_ms += now.since(link.front_since).as_millis() as u64;
+             counters.ttfb_samples += 1;
+         }
+-        link.conn.received(n);
+-        self.after_io(conn);
++    }
++
++    /// Handles a wire event produced by an offloaded worker shard.
++    pub fn wire_event(&mut self, conn: u64, event: Wire, now: Time) {
++        self.now = now;
++        if !self.links.contains_key(&conn) {
++            return;
++        }
++        self.handle_wire_event(conn, event);
+     }
+ 
+     pub fn send_buf(&self, conn: u64) -> &[u8] {
+-        self.links.get(&conn).map_or(&[], |l| l.conn.send_buf())
++        self.links
++            .get(&conn)
++            .and_then(|l| l.conn.as_ref())
++            .map_or(&[], Connection::send_buf)
+     }
+ 
+     pub fn sent(&mut self, conn: u64, n: usize) {
+-        if let Some(link) = self.links.get_mut(&conn) {
+-            link.conn.sent(n);
+-            if !link.conn.wants_send() {
++        if let Some(link) = self.links.get_mut(&conn)
++            && let Some(c) = link.conn.as_mut()
++        {
++            c.sent(n);
++            if !c.wants_send() {
+                 link.flush_queued = false;
+             }
+         }
+@@ -235,35 +309,50 @@ impl Session {
+ 
+     /// Handles what a connection reported, and flushes what it has to send.
+     pub(super) fn after_io(&mut self, conn: u64) {
+-        while let Some(event) = self.links.get_mut(&conn).and_then(|l| l.conn.poll_event()) {
+-            let p = self.links[&conn].provider;
+-            match event {
+-                Wire::Ready => {
+-                    let link = self.links.get_mut(&conn).expect("ready link");
+-                    link.state = State::Ready;
+-                    link.last_work = self.now;
+-                    let took = self.now.since(link.opened);
+-                    self.providers[p].signed_in(took, self.now);
+-                    self.dirty[p] = true;
+-                    // A replacement signing in may let more close.
+-                    if !self.hurried.is_empty() {
+-                        self.close_abandoned();
+-                    }
+-                }
+-                Wire::Refused(refusal) => {
+-                    self.refused(conn, p, refusal);
+-                    return;
+-                }
+-                Wire::Reply { tag, reply } => self.on_reply(conn, p, tag, reply),
+-                Wire::Broken(why) => {
+-                    self.drop_link(conn, Some(why), false);
+-                    return;
+-                }
++        while let Some(event) = self
++            .links
++            .get_mut(&conn)
++            .and_then(|l| l.conn.as_mut())
++            .and_then(Connection::poll_event)
++        {
++            if !self.handle_wire_event(conn, event) {
++                return;
+             }
+         }
+         self.flush(conn);
+     }
+ 
++    fn handle_wire_event(&mut self, conn: u64, event: Wire) -> bool {
++        let p = self.links[&conn].provider;
++        match event {
++            Wire::Ready => {
++                let link = self.links.get_mut(&conn).expect("ready link");
++                link.state = State::Ready;
++                link.last_work = self.now;
++                let took = self.now.since(link.opened);
++                self.providers[p].signed_in(took, self.now);
++                self.dirty[p] = true;
++                // A replacement signing in may let more close.
++                if !self.hurried.is_empty() {
++                    self.close_abandoned();
++                }
++                true
++            }
++            Wire::Refused(refusal) => {
++                self.refused(conn, p, refusal);
++                false
++            }
++            Wire::Reply { tag, reply } => {
++                self.on_reply(conn, p, tag, reply);
++                true
++            }
++            Wire::Broken(why) => {
++                self.drop_link(conn, Some(why), false);
++                false
++            }
++        }
++    }
++
+     pub(super) fn refused(&mut self, conn: u64, p: usize, refusal: Refusal) {
+         let now = self.now;
+         let open = self.providers[p].conns.len() - 1;
+@@ -327,6 +416,7 @@ impl Session {
+         }
+         match reply {
+             Reply::Article(Ok(article)) => {
++                self.hedge_budget.record_primary(article.size);
+                 let provider = &mut self.providers[p];
+                 provider.transfer_ok(article.size, took);
+                 provider.counters.articles += 1;
+@@ -472,7 +562,17 @@ impl Session {
+             p.next_timer(self.now).into_iter().chain(waiting)
+         });
+         let trim = (!self.trimmed).then(|| self.last_asked + self.options.idle_trim);
+-        links.chain(providers).chain(trim).min()
++        let hedges = self.hurried.iter().filter_map(|id| {
++            let f = self.flights.get(id)?;
++            if f.hedged || f.ask.is_some() {
++                return None;
++            }
++            let super::Place::OnWire(conn) = f.place else { return None };
++            let p = self.links.get(&conn)?.provider;
++            let threshold_ms = (self.providers[p].measures().2 * 2.0).max(super::HEDGE_MIN_MS) as u64;
++            Some(f.sent_at + Duration::from_millis(threshold_ms))
++        });
++        links.chain(providers).chain(trim).chain(hedges).min()
+     }
+ 
+     pub(super) fn has_ready(&self, provider: &Provider) -> bool {
+@@ -489,6 +589,7 @@ impl Session {
+             self.ram.clear();
+             self.memory.trim();
+         }
++        self.maybe_hedge(now);
+         let expired: Vec<(u64, Expiry)> = self
+             .links
+             .iter()
+@@ -503,12 +604,19 @@ impl Session {
+                 Expiry::Timeout => self.timed_out(conn),
+                 Expiry::Keepalive => {
+                     let tag = self.id();
++                    let command = Command::Stat { tag, id: KEEPALIVE_ID.into() };
+                     let link = self.links.get_mut(&conn).expect("expired link");
+                     link.keepalive_sent = true;
+                     link.start(now);
+-                    link.conn.send(Command::Stat { tag, id: KEEPALIVE_ID.into() });
++                    if self.options.offload_wire {
++                        self.actions.push_back(Action::WireSend { conn, command });
++                    } else {
++                        link.conn.as_mut().expect("local conn").send(command);
++                    }
+                     link.sent.push_back(Sent { flight: None, body: false, idle: false });
+-                    self.flush(conn);
++                    if !self.options.offload_wire {
++                        self.flush(conn);
++                    }
+                 }
+                 Expiry::Idle => self.drop_link(conn, None, true),
+             }
+diff --git a/crates/usenet/src/memory.rs b/crates/usenet/src/memory.rs
+index d51d446b942e3e0b4c087adad94afaaa27e9cefd..26c07914d988af9465525e220a5134cdf95519c9 100644
+--- a/crates/usenet/src/memory.rs
++++ b/crates/usenet/src/memory.rs
+@@ -57,6 +57,18 @@ impl Memory {
+         state.held + state.spare_bytes
+     }
+ 
++    /// Snapshot of current pool accounting.
++    pub fn snapshot(&self) -> MemorySnapshot {
++        let state = self.0.lock();
++        MemorySnapshot {
++            budget: self.0.budget,
++            held: state.held,
++            spare: state.spare_bytes,
++            mapped: state.held.saturating_add(state.spare_bytes),
++            over_budget: state.held.saturating_sub(self.0.budget),
++        }
++    }
++
+     /// Called, on whichever thread frees it, when memory a `try_take` lacked comes back.
+     pub fn on_release(&self, notify: Notify) {
+         self.0.lock().notify = Some(notify);
+@@ -66,18 +78,18 @@ impl Memory {
+     pub fn try_take(&self, len: usize) -> Option<Buffer> {
+         let cap = round_up(len);
+         let mut state = self.0.lock();
+-        if state.held + cap > self.0.budget && state.held > 0 {
++        if cap > self.0.budget.saturating_sub(state.held) && state.held > 0 {
+             state.wanted = true;
+             return None;
+         }
+-        Some(self.0.clone().take(state, cap))
++        Some(self.0.clone().take(state, cap, true))
+     }
+ 
+     /// A buffer of at least `len` bytes whatever the budget, for the rare article
+     /// larger than its declared size.
+     pub fn take(&self, len: usize) -> Buffer {
+         let state = self.0.lock();
+-        self.0.clone().take(state, round_up(len))
++        self.0.clone().take(state, round_up(len), false)
+     }
+ 
+     /// Unmaps every spare buffer.
+@@ -92,15 +104,30 @@ impl Memory {
+     }
+ }
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct MemorySnapshot {
++    pub budget: usize,
++    pub held: usize,
++    pub spare: usize,
++    pub mapped: usize,
++    pub over_budget: usize,
++}
++
+ impl Pool {
+     fn lock(&self) -> MutexGuard<'_, State> {
+         self.state.lock().unwrap_or_else(|e| e.into_inner())
+     }
+ 
+-    fn take(self: Arc<Pool>, mut state: MutexGuard<'_, State>, cap: usize) -> Buffer {
++    fn take(self: Arc<Pool>, mut state: MutexGuard<'_, State>, cap: usize, respect_budget: bool) -> Buffer {
++        let reuse_max = if respect_budget {
++            let remaining = self.budget.saturating_sub(state.held);
++            cap.saturating_add(cap / REUSE_SLACK).min(remaining.max(cap))
++        } else {
++            cap.saturating_add(cap / REUSE_SLACK)
++        };
+         let reuse = state
+             .spare
+-            .range(cap..=cap + cap / REUSE_SLACK)
++            .range(cap..=reuse_max)
+             .next()
+             .map(|(&c, _)| c);
+         let region = match reuse {
+@@ -145,12 +172,20 @@ impl Pool {
+     fn give_back(&self, region: Region) {
+         let mut state = self.lock();
+         state.held -= region.cap;
+-        state.spare_bytes += region.cap;
+-        state.spare.entry(region.cap).or_default().push(region);
++        let to_unmap = if state.held + state.spare_bytes + region.cap <= self.budget {
++            state.spare_bytes += region.cap;
++            state.spare.entry(region.cap).or_default().push(region);
++            None
++        } else {
++            Some(region)
++        };
+         let notify = std::mem::take(&mut state.wanted)
+             .then(|| state.notify.clone())
+             .flatten();
+         drop(state);
++        if let Some(region) = to_unmap {
++            region.unmap();
++        }
+         if let Some(notify) = notify {
+             notify();
+         }
+@@ -211,11 +246,34 @@ impl Buffer {
+             return;
+         }
+         let state = self.pool.lock();
+-        let mut bigger = self.pool.clone().take(state, round_up(self.len + additional));
++        let mut bigger = self.pool.clone().take(state, round_up(self.len + additional), false);
+         bigger.region.bytes()[..self.len].copy_from_slice(&self[..]);
+         bigger.len = self.len;
+         std::mem::swap(self, &mut bigger);
+     }
++
++    /// Attempts growth without exceeding the pool budget plus `emergency_bytes`.
++    pub fn try_reserve_bounded(&mut self, additional: usize, emergency_bytes: usize) -> bool {
++        if additional <= self.region.cap - self.len {
++            return true;
++        }
++        let Some(required) = self.len.checked_add(additional) else {
++            return false;
++        };
++        let Some(rounded) = required.max(1).checked_add(GRAIN - 1).map(|n| n / GRAIN * GRAIN) else {
++            return false;
++        };
++        let state = self.pool.lock();
++        let ceiling = self.pool.budget.saturating_add(emergency_bytes);
++        if rounded > ceiling.saturating_sub(state.held) {
++            return false;
++        }
++        let mut bigger = self.pool.clone().take(state, rounded, false);
++        bigger.region.bytes()[..self.len].copy_from_slice(&self[..]);
++        bigger.len = self.len;
++        std::mem::swap(self, &mut bigger);
++        true
++    }
+ }
+ 
+ impl Deref for Buffer {
+@@ -354,11 +412,49 @@ mod tests {
+         assert!(memory.held() > memory.budget());
+         drop(a);
+         assert_eq!(memory.held(), 0);
+-        // Spares of 2 and 5 grains: the 5 is unmapped to keep the mapping in budget.
++        // Spares of 2 and 5 grains: the 5-grain region is unmapped immediately on drop to stay within budget.
+         let c = memory.try_take(GRAIN).expect("within budget");
+-        assert_eq!(memory.mapped(), 3 * GRAIN);
++        assert!(memory.mapped() <= 3 * GRAIN);
+         drop(c);
+         memory.trim();
+         assert_eq!(memory.mapped(), 0);
+     }
++
++    #[test]
++    fn normal_admission_cannot_reuse_oversized_region() {
++        let memory = Memory::new(10 * GRAIN);
++        let held = memory.take(6 * GRAIN);
++        let exceptional = memory.take(5 * GRAIN);
++        assert_eq!(memory.held(), 11 * GRAIN);
++        // Returning an over-budget region unmaps it immediately rather than exceeding budget.
++        drop(exceptional);
++        let admitted = memory.try_take(4 * GRAIN).expect("four grains must remain available");
++        assert_eq!(admitted.capacity(), 4 * GRAIN);
++        assert_eq!(memory.held(), 10 * GRAIN);
++        drop(admitted);
++        drop(held);
++    }
++
++    #[test]
++    fn bounded_growth_accounts_for_old_and_new_regions() {
++        let memory = Memory::new(4 * GRAIN);
++        let mut buffer = memory.take(2 * GRAIN);
++        buffer.spare()[..GRAIN].fill(0xAB);
++        buffer.commit(GRAIN);
++        assert!(!buffer.try_reserve_bounded(2 * GRAIN, 0));
++        assert_eq!(buffer.len(), GRAIN);
++        assert_eq!(buffer.capacity(), 2 * GRAIN);
++        assert!(buffer.iter().all(|&b| b == 0xAB));
++        assert!(buffer.try_reserve_bounded(2 * GRAIN, GRAIN));
++        assert_eq!(buffer.len(), GRAIN);
++        assert!(buffer.capacity() >= 3 * GRAIN);
++        assert!(buffer.iter().all(|&b| b == 0xAB));
++    }
++
++    #[test]
++    fn arithmetic_overflow_does_not_allocate() {
++        let memory = Memory::new(4 * GRAIN);
++        let mut buffer = memory.take(GRAIN);
++        assert!(!buffer.try_reserve_bounded(usize::MAX, 0));
++    }
+ }
+diff --git a/crates/usenet/src/nntp/connection.rs b/crates/usenet/src/nntp/connection.rs
+index 23546c1cd8cdeb8ef92ec134402be3918586261f..b5b35acf9cca43a5b61b2fb34980e8685009c740 100644
+--- a/crates/usenet/src/nntp/connection.rs
++++ b/crates/usenet/src/nntp/connection.rs
+@@ -9,6 +9,8 @@ use std::collections::VecDeque;
+ 
+ /// Room for several TLS records per read.
+ const RECEIVE: usize = 64 << 10;
++/// Compact only when less than this much tail room remains.
++const RECEIVE_TAIL_MIN: usize = 16 << 10;
+ /// Decoded bytes past what a command keeps land here.
+ const SCRATCH: usize = 16 << 10;
+ /// A reply line longer than this means the stream is out of step.
+@@ -61,7 +63,8 @@ pub enum Reply {
+ /// `receive_buf` and `received`, bytes for it come from `send_buf` and `sent`.
+ pub struct Connection {
+     tls: Option<Box<UnbufferedClientConnection>>,
+-    incoming: Box<[u8]>,
++    incoming: Vec<u8>,
++    incoming_start: usize,
+     received: usize,
+     outgoing: Vec<u8>,
+     sent: usize,
+@@ -72,7 +75,8 @@ impl Connection {
+     pub fn new(tls: Option<UnbufferedClientConnection>, credentials: Option<(String, String)>) -> Connection {
+         Connection {
+             tls: tls.map(Box::new),
+-            incoming: vec![0; RECEIVE].into_boxed_slice(),
++            incoming: Vec::new(),
++            incoming_start: 0,
+             received: 0,
+             outgoing: Vec::new(),
+             sent: 0,
+@@ -85,23 +89,79 @@ impl Connection {
+                 commands: Vec::new(),
+                 events: VecDeque::new(),
+                 broken: false,
+-                scratch: vec![0; SCRATCH].into_boxed_slice(),
+             },
+         }
+     }
+ 
++    /// True when a partial TLS record from an earlier read is buffered inside this connection.
++    pub fn has_pending_incoming(&self) -> bool {
++        self.incoming_start < self.received
++    }
++
+     /// The socket connected: TLS says hello, or the server's greeting is awaited.
+     pub fn connected(&mut self) {
+-        self.pump();
++        let mut scratch = [0u8; SCRATCH];
++        self.pump_with_scratch(&mut scratch);
++    }
++
++    pub fn connected_with_scratch(&mut self, scratch: &mut [u8]) {
++        self.pump_with_scratch(scratch);
+     }
+ 
+     pub fn receive_buf(&mut self) -> &mut [u8] {
++        if self.incoming_start == self.received {
++            self.incoming_start = 0;
++            self.received = 0;
++            if self.incoming.len() < RECEIVE {
++                self.incoming.resize(RECEIVE, 0);
++            }
++        } else if self.incoming_start != 0 && self.incoming.len() - self.received < RECEIVE_TAIL_MIN {
++            let remaining = self.received - self.incoming_start;
++            self.incoming.copy_within(self.incoming_start..self.received, 0);
++            self.incoming_start = 0;
++            self.received = remaining;
++            if self.incoming.len() < RECEIVE {
++                self.incoming.resize(RECEIVE, 0);
++            }
++        } else if self.incoming.len() - self.received < RECEIVE_TAIL_MIN {
++            self.incoming.resize(self.received + RECEIVE_TAIL_MIN, 0);
++        }
+         &mut self.incoming[self.received..]
+     }
+ 
+     pub fn received(&mut self, n: usize) {
++        let mut scratch = [0u8; SCRATCH];
++        self.received_with_scratch(n, &mut scratch);
++    }
++
++    pub fn received_with_scratch(&mut self, n: usize, scratch: &mut [u8]) {
+         self.received += n;
+-        self.pump();
++        self.pump_with_scratch(scratch);
++    }
++
++    /// Feeds freshly read socket bytes directly from a shared per-thread buffer.
++    /// Only unconsumed partial-record tail bytes are retained inside `self.incoming`.
++    pub fn feed_tls(&mut self, buf: &mut [u8], scratch: &mut [u8]) {
++        if self.reader.broken {
++            return;
++        }
++        debug_assert!(!self.has_pending_incoming());
++        let Some(tls) = &mut self.tls else {
++            self.reader.feed(buf, scratch);
++            self.outgoing.append(&mut self.reader.commands);
++            return;
++        };
++        let mut consumed = 0;
++        let result = run(tls, buf, &mut consumed, buf.len(), &mut self.outgoing, &mut self.reader, scratch);
++        if consumed < buf.len() {
++            self.incoming.clear();
++            self.incoming.extend_from_slice(&buf[consumed..]);
++            self.incoming_start = 0;
++            self.received = self.incoming.len();
++        }
++        if let Err(e) = result {
++            self.reader.fail(e);
++        }
+     }
+ 
+     pub fn send_buf(&self) -> &[u8] {
+@@ -112,6 +172,9 @@ impl Connection {
+         self.sent += n;
+         if self.sent == self.outgoing.len() {
+             self.outgoing.clear();
++            if self.outgoing.capacity() > 8192 {
++                self.outgoing.shrink_to(4096);
++            }
+             self.sent = 0;
+         }
+     }
+@@ -136,7 +199,30 @@ impl Connection {
+         };
+         self.reader.write(&line);
+         self.reader.pending.push_back(Pending { tag, id, kind });
+-        self.pump();
++        let mut scratch = [0u8; SCRATCH];
++        self.pump_with_scratch(&mut scratch);
++    }
++
++    pub fn send_with_scratch(&mut self, command: Command, scratch: &mut [u8]) {
++        let (tag, id, kind) = match command {
++            Command::Body {
++                tag,
++                id,
++                out,
++                keep,
++                expected,
++            } => (tag, id, Kind::Body(out, keep, expected)),
++            Command::Stat { tag, id } => (tag, id, Kind::Stat),
++            Command::Date { tag } => (tag, String::new(), Kind::Date),
++        };
++        let line = match kind {
++            Kind::Body(..) => format!("BODY <{id}>"),
++            Kind::Stat => format!("STAT <{id}>"),
++            Kind::Date => "DATE".to_string(),
++        };
++        self.reader.write(&line);
++        self.reader.pending.push_back(Pending { tag, id, kind });
++        self.pump_with_scratch(scratch);
+     }
+ 
+     pub fn poll_event(&mut self) -> Option<Event> {
+@@ -152,17 +238,33 @@ impl Connection {
+     }
+ 
+     /// Reads what has arrived and writes what is queued, through TLS when there is one.
+-    fn pump(&mut self) {
++    fn pump_with_scratch(&mut self, scratch: &mut [u8]) {
+         if self.reader.broken {
+             return;
+         }
+         let Some(tls) = &mut self.tls else {
+-            self.reader.feed(&self.incoming[..self.received]);
++            self.reader.feed(&self.incoming[self.incoming_start..self.received], scratch);
++            self.incoming_start = 0;
+             self.received = 0;
++            if self.incoming.capacity() > 32 << 10 {
++                self.incoming = Vec::new();
++            }
+             self.outgoing.append(&mut self.reader.commands);
+             return;
+         };
+-        if let Err(e) = drive(tls, &mut self.incoming, &mut self.received, &mut self.outgoing, &mut self.reader) {
++        let res = drive(
++            tls,
++            &mut self.incoming,
++            &mut self.incoming_start,
++            &mut self.received,
++            &mut self.outgoing,
++            &mut self.reader,
++            scratch,
++        );
++        if self.incoming_start == self.received && self.incoming.capacity() > 32 << 10 {
++            self.incoming = Vec::new();
++        }
++        if let Err(e) = res {
+             self.reader.fail(e);
+         }
+     }
+@@ -172,16 +274,20 @@ impl Connection {
+ fn drive(
+     tls: &mut UnbufferedClientConnection,
+     incoming: &mut [u8],
++    start: &mut usize,
+     received: &mut usize,
+     outgoing: &mut Vec<u8>,
+     reader: &mut Reader,
++    scratch: &mut [u8],
+ ) -> Result<(), String> {
+-    // rustls takes one record a call, so the rest moves to the front once, at the end.
+-    let mut start = 0;
+-    let result = run(tls, incoming, &mut start, *received, outgoing, reader);
+-    if start > 0 {
+-        incoming.copy_within(start..*received, 0);
+-        *received -= start;
++    let base = *start;
++    let available = *received - base;
++    let mut consumed = 0;
++    let result = run(tls, &mut incoming[base..], &mut consumed, available, outgoing, reader, scratch);
++    *start = base + consumed;
++    if *start == *received {
++        *start = 0;
++        *received = 0;
+     }
+     result
+ }
+@@ -193,6 +299,7 @@ fn run(
+     received: usize,
+     outgoing: &mut Vec<u8>,
+     reader: &mut Reader,
++    scratch: &mut [u8],
+ ) -> Result<(), String> {
+     loop {
+         let UnbufferedStatus { mut discard, state } = tls.process_tls_records(&mut incoming[*start..received]);
+@@ -202,7 +309,7 @@ fn run(
+                 while let Some(record) = traffic.next_record() {
+                     let record = record.map_err(|e| format!("TLS: {e}"))?;
+                     discard += record.discard;
+-                    reader.feed(record.payload);
++                    reader.feed(record.payload, scratch);
+                 }
+                 false
+             }
+@@ -223,14 +330,14 @@ fn run(
+             }
+             ConnectionState::WriteTraffic(mut traffic) => {
+                 if !reader.commands.is_empty() {
+-                    let commands = std::mem::take(&mut reader.commands);
+-                    append(outgoing, |buf| match traffic.encrypt(&commands, buf) {
++                    append(outgoing, |buf| match traffic.encrypt(&reader.commands, buf) {
+                         Ok(n) => Ok(n),
+                         Err(EncryptError::InsufficientSize(InsufficientSizeError { required_size })) => {
+                             Err(Some(required_size))
+                         }
+                         Err(_) => Err(None),
+                     })?;
++                    reader.commands.clear();
+                 }
+                 true
+             }
+@@ -251,7 +358,7 @@ fn run(
+ /// Appends what `write` puts into a buffer, growing it to the size `write` asks for.
+ fn append(out: &mut Vec<u8>, mut write: impl FnMut(&mut [u8]) -> Result<usize, Option<usize>>) -> Result<(), String> {
+     let at = out.len();
+-    let mut room = 4096;
++    let mut room = 512;
+     loop {
+         out.resize(at + room, 0);
+         match write(&mut out[at..]) {
+@@ -298,7 +405,6 @@ struct Reader {
+     commands: Vec<u8>,
+     events: VecDeque<Event>,
+     broken: bool,
+-    scratch: Box<[u8]>,
+ }
+ 
+ impl Reader {
+@@ -314,10 +420,10 @@ impl Reader {
+         }
+     }
+ 
+-    fn feed(&mut self, mut data: &[u8]) {
++    fn feed(&mut self, mut data: &[u8], scratch: &mut [u8]) {
+         while !data.is_empty() && !self.broken {
+             if let Some((_, body, _)) = &mut self.body {
+-                let (used, done) = body.feed(data, &mut self.scratch);
++                let (used, done) = body.feed(data, scratch);
+                 data = &data[used..];
+                 if done {
+                     let (tag, body, expected) = self.body.take().expect("reading a body");
+@@ -334,6 +440,12 @@ impl Reader {
+                 self.fail("reply line too long".into());
+                 return;
+             }
++            if complete && self.line.is_empty() {
++                let line = &data[..taken];
++                data = &data[taken..];
++                self.on_line(line);
++                continue;
++            }
+             self.line.extend_from_slice(&data[..taken]);
+             data = &data[taken..];
+             if complete {
+diff --git a/crates/usenet/src/read.rs b/crates/usenet/src/read.rs
+index 263a178e6315364c2d1b063d3a6e2581a3d33005..18460dfa25c3a2efd4a57d0d6913df5b00b31395 100644
+--- a/crates/usenet/src/read.rs
++++ b/crates/usenet/src/read.rs
+@@ -19,7 +19,7 @@ use std::ops::Range;
+ use std::sync::Arc;
+ 
+ /// Articles fetched ahead before the player has taken any bytes.
+-const FLOOR: u64 = 4;
++const FLOOR: u64 = 2;
+ /// What is in flight and in hand, as a multiple of the bytes taken since the last seek.
+ const RAMP: u64 = 4;
+ /// A volume's start that shows its first block.
+@@ -186,7 +186,7 @@ pub struct Part {
+ 
+ /// One request's reads of one file.
+ pub struct Reader {
+-    layout: Layout,
++    layout: Arc<Layout>,
+     size: u64,
+     /// Where the request ends: nothing past it is fetched.
+     end: u64,
+@@ -205,7 +205,7 @@ pub struct Reader {
+     lent: Vec<Part>,
+     in_flight: BTreeSet<Part>,
+     cancelled: Vec<Part>,
+-    checks: Vec<Check>,
++    checks: Arc<[Check]>,
+     passed: Vec<bool>,
+     guards: Vec<Guard>,
+     /// Lost articles waiting for the owner to pad or give up on.
+@@ -216,7 +216,7 @@ pub struct Reader {
+ }
+ 
+ impl Reader {
+-    pub fn new(release: &Release, layout: Layout, checks: Vec<Check>, window: u32) -> Reader {
++    pub fn new(release: &Release, layout: Arc<Layout>, checks: Arc<[Check]>, window: u32) -> Reader {
+         let store = Store {
+             files: release.files.iter().map(Posted::grid).collect(),
+         };

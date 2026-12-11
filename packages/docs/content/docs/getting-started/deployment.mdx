@@ -267,3 +267,9 @@ sudo install aiostreams-engine /usr/local/bin/
 Use `linux-arm64` on arm64. On Windows, take `aiostreams-engine-windows-amd64.zip`, or `windows-arm64` on ARM, and set `ENGINE_PATH` to the `aiostreams-engine.exe` inside. On macOS, take `macos-arm64` or `macos-amd64`; a copy downloaded in a browser needs `xattr -d com.apple.quarantine aiostreams-engine` before it runs, as the builds aren't signed.
 
 Download it again when an update changes `ENGINE_VERSION`.
+
+#### Using the fork's optimized engine
+
+This fork's Dockerfile defaults to `ENGINE_FROM=patched`, which builds the pinned AIOStreams engine v1.2.8 source with the fork's reproducible optimization patch set. The build verifies the upstream base commit, each resulting source tree, patch SHA-256 values, and the locked Cargo dependency file before compiling. The image includes `/usr/local/share/aiostreams-engine/build-info.json` with source and binary provenance; the engine still reports version `1.2.8` to preserve compatibility.
+
+To build with the official prebuilt engine instead, pass `--build-arg ENGINE_FROM=release`. To build the unmodified upstream engine from source, pass `--build-arg ENGINE_FROM=source`. Both alternatives remain available for comparison and rollback.

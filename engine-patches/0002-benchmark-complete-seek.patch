@@ -1,0 +1,21 @@
+diff --git a/crates/usenet-engine/examples/bench_usenet.rs b/crates/usenet-engine/examples/bench_usenet.rs
+index b027eb91cb8064e799287db4849e31f1005e0cfc..31ae91fb7193046ae8d1efb25cfefdb927891357 100644
+--- a/crates/usenet-engine/examples/bench_usenet.rs
++++ b/crates/usenet-engine/examples/bench_usenet.rs
+@@ -307,6 +307,16 @@ fn main() {
+             }
+             read_pos += n as u64;
+         }
++        assert_eq!(
++            got.len(),
++            256 << 10,
++            "incomplete seek read at offset {offset}"
++        );
++        assert_eq!(
++            read_pos,
++            offset + (256 << 10),
++            "incorrect seek position accounting"
++        );
+         let dt = t0.elapsed().as_secs_f64() * 1000.0;
+         fixture.seek(SeekFrom::Start(offset)).unwrap();
+         fixture.read_exact(&mut expected_buf[..got.len()]).unwrap();
