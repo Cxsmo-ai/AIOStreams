@@ -1,0 +1,112 @@
+diff --git a/crates/usenet-engine/examples/bench_live.rs b/crates/usenet-engine/examples/bench_live.rs
+index 56bcb1e..c1e8b41 100644
+--- a/crates/usenet-engine/examples/bench_live.rs
++++ b/crates/usenet-engine/examples/bench_live.rs
+@@ -229,6 +229,7 @@ fn main() {
+         pos += n as u64;
+     }
+     drop(reader);
++    assert_eq!(bytes_read, target_bytes, "sequential read ended before the requested byte count");
+     let seq_s = seq_start.elapsed().as_secs_f64();
+     chunk_ms.sort_by(|a, b| a.total_cmp(b));
+ 
+@@ -257,6 +258,7 @@ fn main() {
+                 }
+                 rpos += n as u64;
+             }
++            assert_eq!(got, 256 << 10, "random seek returned fewer than 256 KiB");
+             seek_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+         }
+     }
+diff --git a/crates/usenet/src/fetch/mod.rs b/crates/usenet/src/fetch/mod.rs
+index be36863..23c4228 100644
+--- a/crates/usenet/src/fetch/mod.rs
++++ b/crates/usenet/src/fetch/mod.rs
+@@ -302,9 +302,13 @@ impl HedgeBudget {
+     }
+ 
+     fn settle(&mut self, reserved: u64, actual: u64) {
+-        self.reserved_duplicate_bytes = self.reserved_duplicate_bytes.saturating_sub(reserved);
++        self.release(reserved);
+         self.duplicate_wire_bytes = self.duplicate_wire_bytes.saturating_add(actual);
+     }
++
++    fn release(&mut self, reserved: u64) {
++        self.reserved_duplicate_bytes = self.reserved_duplicate_bytes.saturating_sub(reserved);
++    }
+ }
+ 
+ /// One article's fetch, shared by every request for it, moving through the providers.
+@@ -708,6 +712,11 @@ impl Session {
+ 
+     fn forget(&mut self, flight_id: FlightId) -> Option<Flight> {
+         let flight = self.flights.remove(&flight_id)?;
++        if flight.hedge_reserved > 0 {
++            // A reservation can outlive a queued hedge when a reader cancels or
++            // every provider fails. Release it on every terminal path.
++            self.hedge_budget.release(flight.hedge_reserved);
++        }
+         self.abandoned.remove(&flight_id);
+         self.hurried.remove(&flight_id);
+         if flight.hedged {
+@@ -805,11 +814,17 @@ impl Session {
+     /// Hands the article to every request for it, keeping it in memory, and on disk when
+     /// `store`: it came from a provider, or from a slab emptied soon.
+     fn deliver(&mut self, flight_id: FlightId, article: Article, store: bool) {
++        let hedge_reserved = self.flights.get(&flight_id).map_or(0, |flight| flight.hedge_reserved);
++        if let Some(flight) = self.flights.get_mut(&flight_id) {
++            // `forget` releases outstanding reservations. Keep this successful
++            // settlement owned by the caller so it can account the completed leg.
++            flight.hedge_reserved = 0;
++        }
+         let Some(flight) = self.forget(flight_id) else {
+             return;
+         };
+-        if flight.hedge_reserved > 0 {
+-            self.hedge_budget.settle(flight.hedge_reserved, article.size);
++        if hedge_reserved > 0 {
++            self.hedge_budget.settle(hedge_reserved, article.size);
+         }
+         let article = Arc::new(article);
+         if article.is_whole() && flight.cache {
+@@ -980,3 +995,26 @@ fn tls_client(config: &ProviderConfig) -> Result<UnbufferedClientConnection, Str
+     UnbufferedClientConnection::new(nntp::client_config(config.tls_skip_verify), name)
+         .map_err(|e| format!("TLS: {e}"))
+ }
++
++#[cfg(test)]
++mod hedge_budget_tests {
++    use super::HedgeBudget;
++
++    #[test]
++    fn release_returns_unused_reservation_to_budget() {
++        let mut budget = HedgeBudget::default();
++        assert!(budget.try_reserve(2 << 20));
++        budget.release(2 << 20);
++        assert_eq!(budget.reserved_duplicate_bytes, 0);
++        assert!(budget.try_reserve(2 << 20));
++    }
++
++    #[test]
++    fn settlement_releases_reservation_and_accounts_completed_bytes() {
++        let mut budget = HedgeBudget::default();
++        assert!(budget.try_reserve(1 << 20));
++        budget.settle(1 << 20, 768 << 10);
++        assert_eq!(budget.reserved_duplicate_bytes, 0);
++        assert_eq!(budget.duplicate_wire_bytes, 768 << 10);
++    }
++}
+diff --git a/crates/usenet/src/fetch/wire.rs b/crates/usenet/src/fetch/wire.rs
+index 49b1f02..af785ec 100644
+--- a/crates/usenet/src/fetch/wire.rs
++++ b/crates/usenet/src/fetch/wire.rs
+@@ -563,6 +563,9 @@ impl Session {
+         });
+         let trim = (!self.trimmed).then(|| self.last_asked + self.options.idle_trim);
+         let hedges = self.hurried.iter().filter_map(|id| {
++            if self.providers.len() < 2 {
++                return None;
++            }
+             let f = self.flights.get(id)?;
+             if f.hedged || f.ask.is_some() {
+                 return None;

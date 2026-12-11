@@ -8,7 +8,9 @@
   "optimization_commit": "712a0fb5951c5d5449edc259a8d6c16b2e6b0718",
   "optimization_tree": "cfad6580efe28a6c170a2fe089e240cb84507b9b",
   "integration_fix_commit": "d58cf830b98ce368b5d0d567edbc566728b4bd83",
-  "final_tree": "8fcd7e328f181c29f06dcc5f358114d204fb35ac",
+  "intermediate_tree": "8fcd7e328f181c29f06dcc5f358114d204fb35ac",
+  "hardening_commit": "5b95a3ef6bec44b02ef94293dcbef5388fb66e78",
+  "final_tree": "9f3bed14229da7a44d36b4f83b62f50dc9554dd5",
   "cargo_lock_sha256": "1c7e1fa20af5bc77b9a0a4c07b571f2740567323947b84c1c6819306e2962caa",
   "license": "AGPL-3.0-only",
   "patches": [
@@ -21,6 +23,11 @@
       "file": "0002-benchmark-complete-seek.patch",
       "sha256": "66ca86166310f9be05adf1aa518304ba766b57147db83c4166034cb6b6cf9792",
       "description": "Benchmark-only assertion requiring the requested random seek range to be fully returned."
+    },
+    {
+      "file": "0003-hedge-budget-and-live-reads.patch",
+      "sha256": "5e392a9e22d25d7b63a5c90e95fb46c36fed29308422bbb4b81556a438dae217",
+      "description": "Avoid single-provider hedge timer spin, release abandoned hedge reservations, and fail live benchmark runs on incomplete reads."
     }
   ]
 }

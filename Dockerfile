@@ -5,10 +5,12 @@ ARG ENGINE_PATCH_BASE_COMMIT=59f71df3a9fe27b62441e5a06c0822b7b5cb70d2
 ARG ENGINE_PATCH_BASE_TREE=c914dc50975e55cfa47be64c48a12ccd9371f9c6
 ARG ENGINE_PATCH_OPTIMIZATION_COMMIT=712a0fb5951c5d5449edc259a8d6c16b2e6b0718
 ARG ENGINE_PATCH_OPTIMIZATION_TREE=cfad6580efe28a6c170a2fe089e240cb84507b9b
-ARG ENGINE_PATCH_FINAL_COMMIT=d58cf830b98ce368b5d0d567edbc566728b4bd83
-ARG ENGINE_PATCH_FINAL_TREE=8fcd7e328f181c29f06dcc5f358114d204fb35ac
+ARG ENGINE_PATCH_INTERMEDIATE_TREE=8fcd7e328f181c29f06dcc5f358114d204fb35ac
+ARG ENGINE_PATCH_FINAL_COMMIT=5b95a3ef6bec44b02ef94293dcbef5388fb66e78
+ARG ENGINE_PATCH_FINAL_TREE=9f3bed14229da7a44d36b4f83b62f50dc9554dd5
 ARG ENGINE_PATCH_1_SHA256=e4b57566620ff691a9ecbd2a641ea9c28f6abb99806d5a83dcd407f34f16378c
 ARG ENGINE_PATCH_2_SHA256=66ca86166310f9be05adf1aa518304ba766b57147db83c4166034cb6b6cf9792
+ARG ENGINE_PATCH_3_SHA256=5e392a9e22d25d7b63a5c90e95fb46c36fed29308422bbb4b81556a438dae217
 
 FROM docker.io/library/node:24.18.1-slim AS base
 
@@ -175,10 +177,12 @@ ARG ENGINE_PATCH_BASE_COMMIT
 ARG ENGINE_PATCH_BASE_TREE
 ARG ENGINE_PATCH_OPTIMIZATION_COMMIT
 ARG ENGINE_PATCH_OPTIMIZATION_TREE
+ARG ENGINE_PATCH_INTERMEDIATE_TREE
 ARG ENGINE_PATCH_FINAL_COMMIT
 ARG ENGINE_PATCH_FINAL_TREE
 ARG ENGINE_PATCH_1_SHA256
 ARG ENGINE_PATCH_2_SHA256
+ARG ENGINE_PATCH_3_SHA256
 ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
   CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
   CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++ \
@@ -206,6 +210,7 @@ RUN case "$TARGETARCH" in \
 WORKDIR /src/engine
 COPY engine-patches/0001-v1.2.8-to-712a0fb.patch /tmp/0001-engine.patch
 COPY engine-patches/0002-benchmark-complete-seek.patch /tmp/0002-benchmark.patch
+COPY engine-patches/0003-hedge-budget-and-live-reads.patch /tmp/0003-hardening.patch
 RUN case "$TARGETARCH" in \
     amd64) target=x86_64-unknown-linux-gnu ;; \
     arm64) target=aarch64-unknown-linux-gnu ;; \
@@ -213,12 +218,17 @@ RUN case "$TARGETARCH" in \
   esac \
   && echo "$ENGINE_PATCH_1_SHA256  /tmp/0001-engine.patch" | sha256sum -c - \
   && echo "$ENGINE_PATCH_2_SHA256  /tmp/0002-benchmark.patch" | sha256sum -c - \
+  && echo "$ENGINE_PATCH_3_SHA256  /tmp/0003-hardening.patch" | sha256sum -c - \
   && git -C /src/engine apply --check /tmp/0001-engine.patch \
   && git -C /src/engine apply /tmp/0001-engine.patch \
   && git -C /src/engine add -A \
   && test "$(git -C /src/engine write-tree)" = "$ENGINE_PATCH_OPTIMIZATION_TREE" \
   && git -C /src/engine apply --check /tmp/0002-benchmark.patch \
   && git -C /src/engine apply /tmp/0002-benchmark.patch \
+  && git -C /src/engine add -A \
+  && test "$(git -C /src/engine write-tree)" = "$ENGINE_PATCH_INTERMEDIATE_TREE" \
+  && git -C /src/engine apply --check /tmp/0003-hardening.patch \
+  && git -C /src/engine apply /tmp/0003-hardening.patch \
   && git -C /src/engine add -A \
   && test "$(git -C /src/engine write-tree)" = "$ENGINE_PATCH_FINAL_TREE" \
   && git -C /src/engine diff --quiet \
@@ -230,11 +240,11 @@ RUN case "$TARGETARCH" in \
   && install -m 0755 "target/$target/release/aiostreams-engine" \
     /out/bin/aiostreams-engine \
   && binary_sha="$(sha256sum /out/bin/aiostreams-engine | cut -d' ' -f1)" \
-  && printf '{"engine_version":"1.2.8","source":"AIOStreams optimized engine patches","base_commit":"%s","base_tree":"%s","optimization_commit":"%s","optimization_tree":"%s","integration_fix_commit":"%s","final_tree":"%s","patch_sha256":["%s","%s"],"cargo_lock_sha256":"1c7e1fa20af5bc77b9a0a4c07b571f2740567323947b84c1c6819306e2962caa","target":"%s","rustc":"%s","binary_sha256":"%s"}\n' \
+  && printf '{"engine_version":"1.2.8","source":"AIOStreams optimized engine patches","base_commit":"%s","base_tree":"%s","optimization_commit":"%s","optimization_tree":"%s","hardening_commit":"%s","final_tree":"%s","patch_sha256":["%s","%s","%s"],"cargo_lock_sha256":"1c7e1fa20af5bc77b9a0a4c07b571f2740567323947b84c1c6819306e2962caa","target":"%s","rustc":"%s","binary_sha256":"%s"}\n' \
     "$ENGINE_PATCH_BASE_COMMIT" "$ENGINE_PATCH_BASE_TREE" \
     "$ENGINE_PATCH_OPTIMIZATION_COMMIT" "$ENGINE_PATCH_OPTIMIZATION_TREE" \
     "$ENGINE_PATCH_FINAL_COMMIT" "$ENGINE_PATCH_FINAL_TREE" \
-    "$ENGINE_PATCH_1_SHA256" "$ENGINE_PATCH_2_SHA256" \
+    "$ENGINE_PATCH_1_SHA256" "$ENGINE_PATCH_2_SHA256" "$ENGINE_PATCH_3_SHA256" \
     "$target" "$(rustc --version)" "$binary_sha" > /out/share/engine-build-info.json
 
 FROM engine-${ENGINE_FROM} AS engine
