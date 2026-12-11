@@ -43,7 +43,7 @@ COPY pnpm-lock.yaml ./pnpm-lock.yaml
 COPY patches ./patches
 
 # Install dependencies.
-RUN ulimit -n 8192 && pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile
 
 # Copy source files.
 COPY tsconfig.*json ./
