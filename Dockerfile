@@ -207,11 +207,13 @@ COPY engine-patches/0001-v1.2.8-to-712a0fb.patch /tmp/0001-engine.patch
 COPY engine-patches/0002-benchmark-complete-seek.patch /tmp/0002-benchmark.patch
 RUN echo "$ENGINE_PATCH_1_SHA256  /tmp/0001-engine.patch" | sha256sum -c - \
   && echo "$ENGINE_PATCH_2_SHA256  /tmp/0002-benchmark.patch" | sha256sum -c - \
-  && git -C /src/engine apply --index --check /tmp/0001-engine.patch \
-  && git -C /src/engine apply --index /tmp/0001-engine.patch \
+  && git -C /src/engine apply --check /tmp/0001-engine.patch \
+  && git -C /src/engine apply /tmp/0001-engine.patch \
+  && git -C /src/engine add -A \
   && test "$(git -C /src/engine write-tree)" = "$ENGINE_PATCH_OPTIMIZATION_TREE" \
-  && git -C /src/engine apply --index --check /tmp/0002-benchmark.patch \
-  && git -C /src/engine apply --index /tmp/0002-benchmark.patch \
+  && git -C /src/engine apply --check /tmp/0002-benchmark.patch \
+  && git -C /src/engine apply /tmp/0002-benchmark.patch \
+  && git -C /src/engine add -A \
   && test "$(git -C /src/engine write-tree)" = "$ENGINE_PATCH_FINAL_TREE" \
   && git -C /src/engine diff --quiet \
   && test "$(sha256sum /src/engine/Cargo.lock | cut -d' ' -f1)" = \
