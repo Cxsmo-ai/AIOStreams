@@ -10,7 +10,7 @@ ARG ENGINE_PATCH_FINAL_TREE=8fcd7e328f181c29f06dcc5f358114d204fb35ac
 ARG ENGINE_PATCH_1_SHA256=e4b57566620ff691a9ecbd2a641ea9c28f6abb99806d5a83dcd407f34f16378c
 ARG ENGINE_PATCH_2_SHA256=66ca86166310f9be05adf1aa518304ba766b57147db83c4166034cb6b6cf9792
 
-FROM node:24.18.1-slim AS base
+FROM docker.io/library/node:24.18.1-slim AS base
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
@@ -108,7 +108,7 @@ COPY --from=builder /build/packages/server/node_modules ./packages/server/node_m
 
 
 # Static, so it runs in the distroless image; cross-compiled, not emulated.
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS impersonate
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26-alpine AS impersonate
 ARG TARGETOS
 ARG TARGETARCH
 ARG IMPERSONATE_VERSION=v0.1.2
@@ -117,7 +117,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
   && cp "$(find /go/bin -name impersonate -type f | head -n 1)" /impersonate
 
 # Linked to glibc, so the preloaded mimalloc applies.
-FROM --platform=$BUILDPLATFORM debian:13-slim AS engine-release
+FROM --platform=$BUILDPLATFORM docker.io/library/debian:13-slim AS engine-release
 ARG TARGETARCH
 ARG ENGINE_VERSION
 RUN apt-get update \
@@ -137,7 +137,7 @@ RUN apt-get update \
     "$ENGINE_VERSION" "$binary_sha" > /out/share/engine-build-info.json
 
 # Against the runtime image's glibc; cross-compiled, not emulated.
-FROM --platform=$BUILDPLATFORM rust:1.99-slim-trixie AS engine-source
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99-slim-trixie AS engine-source
 ARG TARGETARCH
 ARG ENGINE_VERSION
 ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
@@ -146,6 +146,7 @@ ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
   CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
   CXX_x86_64_unknown_linux_gnu=x86_64-linux-gnu-g++ \
+  CARGO_BUILD_JOBS=2 \
   CARGO_PROFILE_RELEASE_DEBUG=0 \
   CARGO_PROFILE_RELEASE_STRIP=true
 RUN case "$TARGETARCH" in \
@@ -167,7 +168,7 @@ RUN case "$TARGETARCH" in \
 
 # Reconstruct the user's optimized engine tree from an exact upstream base. This
 # keeps normal AIOStreams builds reproducible without publishing the engine branch.
-FROM --platform=$BUILDPLATFORM rust:1.99-slim-trixie AS engine-patched
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99-slim-trixie AS engine-patched
 ARG TARGETARCH
 ARG ENGINE_VERSION
 ARG ENGINE_PATCH_BASE_COMMIT
@@ -230,14 +231,14 @@ RUN echo "$ENGINE_PATCH_1_SHA256  /tmp/0001-engine.patch" | sha256sum -c - \
 
 FROM engine-${ENGINE_FROM} AS engine
 
-FROM debian:12-slim AS mimalloc
+FROM docker.io/library/debian:12-slim AS mimalloc
 RUN apt-get update \
   && apt-get install -y --no-install-recommends libmimalloc2.0 \
   && rm -rf /var/lib/apt/lists/* \
   && cp /usr/lib/*/libmimalloc.so.2 /usr/local/lib/libmimalloc.so.2
 
 # zlib is linked statically: the runtime image has no libz.
-FROM debian:12-slim AS ffprobe
+FROM docker.io/library/debian:12-slim AS ffprobe
 ARG FFMPEG_VERSION=8.1.3
 ARG FFMPEG_SHA256=7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3
 RUN apt-get update \

@@ -273,3 +273,5 @@ Download it again when an update changes `ENGINE_VERSION`.
 This fork's Dockerfile defaults to `ENGINE_FROM=patched`, which builds the pinned AIOStreams engine v1.2.8 source with the fork's reproducible optimization patch set. The build verifies the upstream base commit, each resulting source tree, patch SHA-256 values, and the locked Cargo dependency file before compiling. The image includes `/usr/local/share/aiostreams-engine/build-info.json` with source and binary provenance; the engine still reports version `1.2.8` to preserve compatibility.
 
 To build with the official prebuilt engine instead, pass `--build-arg ENGINE_FROM=release`. To build the unmodified upstream engine from source, pass `--build-arg ENGINE_FROM=source`. Both alternatives remain available for comparison and rollback.
+
+On rootless Podman hosts with a low default file-descriptor limit, run the build with `--ulimit nofile=8192:8192`; pnpm's workspace installation inspects many packages concurrently. The patched Rust build limits Cargo to two jobs to keep peak memory reasonable on small ARM servers.
