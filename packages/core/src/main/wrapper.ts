@@ -1,4 +1,8 @@
-import { liveManifest } from '../presets/scrapistLive.js';
+import {
+  liveManifest,
+  channelPage,
+  channelQuery,
+} from '../presets/scrapistLive.js';
 import {
   Addon,
   AddonCatalog,
@@ -212,6 +216,7 @@ export class Wrapper {
   }
 
   async getManifest(options?: {
+    rawScrapist?: boolean;
     timeout?: number;
     bypassCache?: boolean;
   }): Promise<Manifest> {
@@ -360,7 +365,10 @@ export class Wrapper {
       ? fetchNow()
       : manifestCache.getOrRevalidate(cacheKey, fetchNow, refresh, ttl));
     return this.addon.preset.type === 'scrapist-tv'
-      ? liveManifest(manifest)
+      ? liveManifest(
+          manifest,
+          this.addon.preset.options.iptv === true && !options?.rawScrapist
+        )
       : manifest;
   }
 
@@ -371,6 +379,17 @@ export class Wrapper {
     signal?: AbortSignal
   ): Promise<ParsedStream[]> {
     if (this.addon.preset.type === 'scrapist-tv' && type !== 'tv') return [];
+    if (
+      this.addon.preset.type === 'scrapist-tv' &&
+      this.addon.preset.options.iptv === true
+    ) {
+      const match = /^(.+):scrapist-live:(\d+):(\d+)$/.exec(id);
+      if (match) {
+        const now = Date.now() / 1000;
+        if (now < Number(match[2]) || now >= Number(match[3])) return [];
+        id = match[1];
+      }
+    }
     const validator = (data: any): Stream[] => {
       return this.validateArray(data.streams, StreamSchema, 'streams');
     };
@@ -496,6 +515,18 @@ export class Wrapper {
     extras?: string
   ): Promise<MetaPreview[]> {
     if (this.addon.preset.type === 'scrapist-tv' && type !== 'tv') return [];
+    const options = this.addon.preset.options;
+    let query: ReturnType<typeof channelQuery> = null;
+    if (this.addon.preset.type === 'scrapist-tv' && options.iptv === true) {
+      const manifest = await this.getManifest({ rawScrapist: true });
+      const catalog = manifest.catalogs.find(
+        (c) => c.id === id && c.type === type
+      );
+      if (!catalog) return [];
+      query = channelQuery(catalog, extras);
+      if (!query) return [];
+      extras = query.extras;
+    }
     const validator = (data: any): MetaPreview[] => {
       // A guide catalog asked for a date answers with whole metas, programmes included.
       return this.validateArray(
@@ -510,7 +541,7 @@ export class Wrapper {
       this.addon.preset.type,
       this.manifestUrl
     );
-    return await this.makeResourceRequest(
+    const page = await this.makeResourceRequest(
       'catalog',
       { type, id, extras },
       appConfig.resources.timeouts.catalog,
@@ -526,6 +557,9 @@ export class Wrapper {
         extras,
       })
     );
+    return query
+      ? channelPage(page, query.group, query.date, options.guideUrl)
+      : page;
   }
 
   async getMeta(type: string, id: string): Promise<ParsedMeta> {

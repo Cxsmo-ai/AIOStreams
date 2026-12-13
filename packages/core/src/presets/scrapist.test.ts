@@ -1,5 +1,57 @@
 import test from 'node:test';
-import { liveManifest } from './scrapistLive.js';
+import { liveManifest, channelQuery, channelPage } from './scrapistLive.js';
+
+test('IPTV is opt-in, groups round trip and guide extras stay local', async () => {
+  const manifestUrl = 'https://scrapist.tv/stremio/fixture/manifest.json';
+  const [tv] = await ScrapistTVPreset.generateAddons(user, {
+    manifestUrl,
+    iptv: true,
+  });
+  assert.equal(tv.preset.options.iptv, true);
+  assert.equal(tv.resultPassthrough, true);
+  const catalog = {
+    name: 'TV',
+    id: 'one',
+    type: 'tv',
+    extra: [{ name: 'genre', options: ['UK News'] }],
+  };
+  const source = {
+    types: ['tv'],
+    resources: ['catalog'],
+    catalogs: [catalog],
+  } as Manifest;
+  const view = liveManifest(source, true);
+  assert.equal(view.behaviorHints?.epgProvider, true);
+  assert.deepEqual(view.catalogs[0].extra?.[0].options, ['Scrapist · UK News']);
+  assert.equal(liveManifest(source).catalogs[0].name, 'TV');
+  assert.deepEqual(
+    channelQuery(catalog, 'genre=Scrapist · UK News&date=2026-12-13'),
+    {
+      group: 'Scrapist · UK News',
+      extras: 'genre=UK%20News',
+      date: '2026-12-13',
+    }
+  );
+  assert.equal(channelQuery(catalog, 'genre=unknown'), null);
+  const videos = [
+    {
+      id: 'p',
+      startTime: '2026-12-13T00:00:00Z',
+      endTime: '2026-12-13T01:00:00Z',
+    },
+  ];
+  const page = await channelPage(
+    [
+      { type: 'tv', id: 'c', name: 'News', videos },
+      { type: 'movie', id: 'm', name: 'Other' },
+    ],
+    'Scrapist · UK News',
+    '2026-12-13'
+  );
+  assert.equal(page.length, 1);
+  assert.deepEqual(page[0].videos, videos);
+  assert.deepEqual(page[0].genres, ['Scrapist · UK News']);
+});
 import type { Manifest } from '../db/schemas.js';
 
 test('combined manifest exposes only TV and leaves shared data intact', () => {

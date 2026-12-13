@@ -68,6 +68,23 @@ export class ScrapistTVPreset extends Preset {
         description:
           'Paste your HTTPS Stremio link. Refresh Catalogs after saving and enable your channel rows.',
       },
+      {
+        id: 'iptv',
+        name: 'IPTV channels',
+        type: 'boolean',
+        required: false,
+        default: false,
+        description:
+          'Show Scrapist groups in Live TV with programme guides where available. Refresh catalogs after changing this.',
+      },
+      {
+        id: 'guideUrl',
+        name: 'Optional IPTV XMLTV guide',
+        type: 'password',
+        required: false,
+        description:
+          'HTTPS XMLTV URL for channels missing programme data. Matched by TV guide ID or channel name.',
+      },
       ...base.OPTIONS.filter((o) => o.id === 'timeout'),
     ];
     return {
@@ -102,7 +119,14 @@ export class ScrapistTVPreset extends Preset {
       )
     )
       throw new Error('Enter the private HTTPS manifest from Scrapist.');
+    const iptv = options.iptv === true;
+    const guideUrl = iptv ? String(options.guideUrl ?? '').trim() : '';
+    if (guideUrl && URL.parse(guideUrl)?.protocol !== 'https:')
+      throw new Error('Use an HTTPS XMLTV guide URL.');
     const addons = await CustomPreset.generateAddons(userData, {
+      iptv,
+      guideUrl,
+      resultPassthrough: iptv,
       manifestUrl,
       name: options.name || this.METADATA.NAME,
       timeout: options.timeout,
