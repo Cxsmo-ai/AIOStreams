@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { KuratoAddon } from './addon.js';
 
+// This test process uses mockFetch; never require a real Firebase key.
+process.env.KURATO_FIREBASE_API_KEY = 'mock-only';
+
 function response(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
