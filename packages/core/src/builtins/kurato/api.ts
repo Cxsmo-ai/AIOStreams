@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { createHash } from 'node:crypto';
 
 const KURATO_API_BASE = 'https://app.kurato.com';
-const KURATO_FIREBASE_API_KEY = 'AIzaSyBaKLOJ5Gc0BxC7hn5-iMycWPbMmaRL-0k';
 const KURATO_USER_AGENT = 'Kurato/1.4.1(Android)';
 const KURATO_APP_VERSION = '1.4.1';
 const KURATO_API_VERSION = '2';
@@ -80,8 +79,12 @@ export class KuratoAuthClient {
   }
 
   private async signIn(): Promise<string> {
+    const apiKey = process.env.KURATO_FIREBASE_API_KEY?.trim();
+    if (!apiKey) {
+      throw new KuratoAuthError('KURATO_FIREBASE_API_KEY is not configured', 500);
+    }
     const response = await this.fetchFn(
-      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(KURATO_FIREBASE_API_KEY)}`,
+      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -111,8 +114,12 @@ export class KuratoAuthClient {
 
   private async refresh(): Promise<string> {
     if (!this.token?.refreshToken) return this.signIn();
+    const apiKey = process.env.KURATO_FIREBASE_API_KEY?.trim();
+    if (!apiKey) {
+      throw new KuratoAuthError('KURATO_FIREBASE_API_KEY is not configured', 500);
+    }
     const response = await this.fetchFn(
-      `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(KURATO_FIREBASE_API_KEY)}`,
+      `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },

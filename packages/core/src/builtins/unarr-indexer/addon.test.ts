@@ -464,7 +464,7 @@ test('generates a per-config Unarr proxy grant without AIOSTREAMS_AUTH input', (
     name: 'Unarr test',
     unarrAuth: {
       apiUrl: 'https://unarr.app',
-      apiKey: 'tc_test-only-key',
+      apiKey: process.env.TEST_UNARR_API_KEY ?? 'example-fixture',
     },
   };
   const grant = issueUnarrConfigProxyGrant(

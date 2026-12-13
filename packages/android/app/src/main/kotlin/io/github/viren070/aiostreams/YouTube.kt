@@ -137,7 +137,7 @@ class YouTube(private val send: (JsonObject) -> Unit) {
                 id = "3",
                 version = "20.10.41",
                 userAgent = "com.google.android.youtube/20.10.41 (Linux; U; Android 11) gzip",
-                key = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w",
+                key = System.getenv("YOUTUBE_INNERTUBE_API_KEY"),
                 fields = mapOf(
                     "deviceMake" to "Google",
                     "deviceModel" to "Pixel 5",
