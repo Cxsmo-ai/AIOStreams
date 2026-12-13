@@ -26,7 +26,7 @@ class XtreamStreamParser extends StreamParser {
   }
 
   protected override getStreamType(stream: Stream): ParsedStream['type'] {
-    return stream.url?.includes('/timeshift/')
+    return /\/(timeshift|series|movie)\//.test(stream.url ?? '')
       ? constants.HTTP_STREAM_TYPE
       : constants.LIVE_STREAM_TYPE;
   }
@@ -92,9 +92,12 @@ export class XtreamPreset extends Preset {
       USER_AGENT: appConfig.http.defaultUserAgent,
       SUPPORTED_SERVICES: [],
       DESCRIPTION:
-        "Live TV channels, guide and catch-up from an IPTV provider's Xtream login.",
+        'Live TV, guide, catch-up, movies and series from your Xtream login.',
       OPTIONS: options,
-      SUPPORTED_STREAM_TYPES: [constants.LIVE_STREAM_TYPE],
+      SUPPORTED_STREAM_TYPES: [
+        constants.LIVE_STREAM_TYPE,
+        constants.HTTP_STREAM_TYPE,
+      ],
       SUPPORTED_RESOURCES: supportedResources,
       BUILTIN: true,
     };

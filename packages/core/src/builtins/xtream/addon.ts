@@ -3,6 +3,7 @@ import type { Manifest, Meta, MetaPreview, Stream } from '../../db/index.js';
 import { config as appConfig } from '../../config/index.js';
 import { getSimpleTextHash } from '../../utils/index.js';
 import { XtreamClient } from './api.js';
+import { Vod } from './vod.js';
 import {
   type Lineup,
   channelCount,
@@ -41,27 +42,33 @@ const TABLE_HEAD_START_MS = 800;
 
 export class XtreamAddon {
   private readonly client: XtreamClient;
+  private readonly vod: Vod;
   /** Per account, so two logins in one config keep their channels apart. */
   private readonly prefix: string;
 
   constructor(config: unknown) {
     const login = XtreamConfigSchema.parse(config);
     this.client = new XtreamClient(login);
+    this.vod = new Vod(this.client, login.username);
     this.prefix = `xtream.${getSimpleTextHash(login.username).slice(0, 8)}:`;
   }
 
   async getManifest(): Promise<Manifest> {
-    const [groups, catchupDays] = await Promise.all([
+    const [movies, series, groups, catchupDays] = await Promise.all([
+      this.vod.catalog('movie'),
+      this.vod.catalog('series'),
       groupsOf(this.client),
       longestCatchupOf(this.client),
     ]);
     return {
       id: `aiostreams.${this.prefix.slice(0, -1)}`,
-      version: '1.0.0',
+      version: '1.1.0',
       name: 'Xtream',
-      description: 'Live TV from an Xtream login',
-      types: ['tv'],
+      description: 'Live TV, catch-up, movies and series',
+      types: ['tv', 'movie', 'series'],
       catalogs: [
+        movies,
+        series,
         {
           type: 'tv',
           id: CATALOG_ID,
@@ -75,11 +82,11 @@ export class XtreamAddon {
           ],
         },
       ],
-      resources: [
-        { name: 'catalog', types: ['tv'], idPrefixes: [this.prefix] },
-        { name: 'meta', types: ['tv'], idPrefixes: [this.prefix] },
-        { name: 'stream', types: ['tv'], idPrefixes: [this.prefix] },
-      ],
+      resources: ['catalog', 'meta', 'stream'].map((name) => ({
+        name,
+        types: ['tv', 'movie', 'series'],
+        idPrefixes: [this.prefix, this.vod.prefix],
+      })),
       behaviorHints: {
         configurable: false,
         epgProvider: true,
@@ -93,6 +100,8 @@ export class XtreamAddon {
     id: string,
     extras?: string
   ): Promise<{ metas: MetaPreview[] } | { metasDetailed: Meta[] }> {
+    if ((type === 'movie' || type === 'series') && id === 'xtream-' + type)
+      return this.vod.page(type, extras);
     if (type !== 'tv' || id !== CATALOG_ID)
       throw new Error(`Unknown catalog ${type}/${id}`);
     const { genre, skip, date, ids, search } = parseExtras(extras);
@@ -133,6 +142,7 @@ export class XtreamAddon {
   }
 
   async getMeta(type: string, id: string): Promise<Meta> {
+    if (type === 'movie' || type === 'series') return this.vod.meta(type, id);
     const lineup = await lineupOf(this.client);
     const index = this.indexOf(lineup, id);
     if (type !== 'tv' || index < 0) throw new Error(`Unknown channel ${id}`);
@@ -144,6 +154,8 @@ export class XtreamAddon {
   }
 
   async getStreams(type: string, id: string): Promise<Stream[]> {
+    if (type === 'movie' || type === 'series')
+      return this.vod.streams(type, id);
     const ref = this.parse(id);
     if (type !== 'tv' || !ref) return [];
     const lineup = await lineupOf(this.client);

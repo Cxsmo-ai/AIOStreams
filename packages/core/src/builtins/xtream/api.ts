@@ -197,6 +197,33 @@ export class XtreamClient {
     return this.api({ action: 'get_live_categories' }, first ? 0 : 1);
   }
 
+  library(
+    type: 'movie' | 'series',
+    kind: 'categories' | 'list' | 'info',
+    id?: string
+  ): Promise<unknown> {
+    const movie = type === 'movie';
+    if (kind === 'categories')
+      return this.api({
+        action: movie ? 'get_vod_categories' : 'get_series_categories',
+      });
+    if (kind === 'list')
+      return this.api({ action: movie ? 'get_vod_streams' : 'get_series' });
+    if (!id || !/^\d+$/.test(id)) throw new XtreamError('Invalid media ID');
+    return this.api({
+      action: movie ? 'get_vod_info' : 'get_series_info',
+      [movie ? 'vod_id' : 'series_id']: id,
+    });
+  }
+
+  mediaUrl(type: 'movie' | 'series', id: string, extension: string): string {
+    if (!/^\d+$/.test(id) || !/^[a-z0-9]{1,10}$/i.test(extension))
+      throw new XtreamError('Invalid media path');
+    return (
+      this.base + '/' + type + '/' + this.path() + '/' + id + '.' + extension
+    );
+  }
+
   streams(): Promise<XtreamStream[]> {
     return this.api({ action: 'get_live_streams' });
   }
