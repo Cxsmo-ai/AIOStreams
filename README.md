@@ -120,6 +120,15 @@ For the complete upstream feature set and official usage guides, see the [upstre
 
 ## What this fork adds
 
+### Scrapist · one account, two routes
+
+| Marketplace entry | What it handles | Setup |
+| --- | --- | --- |
+| **Scrapist TV** | Live channel catalogs, guide metadata and playback | Paste your private Stremio manifest, refresh **Catalogs**, then enable channel rows. |
+| **Scrapist** | Movie and episode searches via Torznab | Enter your search API key and choose your AIOStreams debrid services. |
+
+The TV preset accepts only Stremio’s `tv` type. Remove any duplicate **Custom** installation of the combined manifest if you want Torznab to be the only Scrapist source for movies and series. Keep both credentials private.
+
 The items below describe fork-specific code in this repository; they are not claims that every item is part of official AIOStreams. Most integrations are optional and require your own provider account, API access, and compatible client. Provider APIs are not interchangeable, so support is capability-based rather than a promise of identical behavior everywhere.
 
 ### Tracker accounts, merged state, and sync

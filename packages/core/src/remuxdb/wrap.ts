@@ -2,7 +2,7 @@ import type { ParsedStream, UserData } from '../db/schemas.js';
 import { resolveCrossProviderIds } from '../metadata/id-resolution.js';
 import type { StreamContext } from '../streams/context.js';
 import { appConfig, createLogger, hasTrackLists } from '../utils/index.js';
-import { applyMediaInfo } from '../media-info/apply.js';
+import { applyMediaInfo, hasTrueSpec } from '../media-info/apply.js';
 import { fromRemuxDbVersion, matchEntry } from './adapter.js';
 import { fetchProbeVersions } from './client.js';
 import { queueRemuxDbMatch } from '../media-info/sources/remuxdb.js';
@@ -72,7 +72,10 @@ export async function resolveRemuxDbMediaInfo(
 
   try {
     const eligible = streams.filter(
-      (s) => (s.torrent?.infoHash || s.nzbUrl) && !hasTrackLists(s.parsedFile)
+      (s) =>
+        (s.torrent?.infoHash || s.nzbUrl) &&
+        !hasTrueSpec(s) &&
+        !hasTrackLists(s.parsedFile)
     );
     if (eligible.length === 0) return;
 

@@ -12,6 +12,11 @@ import {
 import type { MediaInfoRecord } from './record.js';
 import { toWireMediaInfo } from './wire.js';
 
+// TrueSpec can supply verified fields without exposing full track arrays.
+export function hasTrueSpec(stream: Pick<ParsedStream, 'extra'>): boolean {
+  return stream.extra?.torrentClaw?.trueSpec === true;
+}
+
 /** Lay probed media info over a parsed file, keeping what it left out. */
 export function layerMediaInfo(
   parsedFile: ParsedFile | undefined,

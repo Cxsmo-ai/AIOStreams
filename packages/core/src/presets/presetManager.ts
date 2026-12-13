@@ -77,6 +77,7 @@ import { KnabenPreset } from './knaben.js';
 import { LibraryPreset } from './library.js';
 import { EztvPreset } from './eztv.js';
 import { XtreamPreset } from './xtream.js';
+import { ScrapistPreset, ScrapistTVPreset } from './scrapist.js';
 import { M3uPreset } from './m3u.js';
 import { TheRARBGPreset } from './therarbg.js';
 import { ThePirateBayPreset } from './thePirateBay.js';
@@ -101,6 +102,7 @@ import { Preset } from './index.js';
 let PRESET_LIST: string[] = [
   'custom',
   'torznab',
+  'scrapist',
   'newznab',
   'unarr-indexer',
   'newshosting-indexer',
@@ -162,6 +164,7 @@ let PRESET_LIST: string[] = [
   'yastream',
   'streamasia',
   'xtream',
+  'scrapist-tv',
   'm3u',
   'usa-tv',
   'usa-tv-next',
@@ -346,6 +349,10 @@ export class PresetManager {
         return TorBoxSearchPreset;
       case 'torznab':
         return TorznabPreset;
+      case 'scrapist':
+        return ScrapistPreset;
+      case 'scrapist-tv':
+        return ScrapistTVPreset;
       case 'newznab':
         return NewznabPreset;
       case 'unarr-indexer':

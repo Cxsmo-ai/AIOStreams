@@ -26,25 +26,76 @@ function isTorrentClawStream(stream: ParsedStream): boolean {
 }
 
 /**
- * Keep TorrentClaw releases in resolution-first, largest-file-first order.
- * Reordering only TorrentClaw's existing slots avoids changing the position
- * of any other addon and keeps the comparator used by Array.sort transitive.
+ * Explicit provider tiers used by the deployment's source-card ordering.
+ * Cache state is intentionally handled as the outer tier so every known
+ * uncached result remains below every cached/unknown-cache result.
+ */
+function preferredSourceTier(stream: ParsedStream): number {
+  const addonName = stream.addon.name?.toLowerCase() || '';
+  const addonIdentifier = stream.addon.identifier?.toLowerCase() || '';
+  const presetType = stream.addon.preset?.type?.toLowerCase() || '';
+  const isTorrentClaw = isTorrentClawStream(stream);
+  const isTorrentClawUsenet =
+    isTorrentClaw &&
+    (addonName.includes('usenet') || presetType === 'deepbrid-usenet');
+
+  if (addonName.includes('harbrr') || addonIdentifier.includes('harbrr')) {
+    return 0;
+  }
+  if (isTorrentClaw && !isTorrentClawUsenet) return 1;
+  if (isTorrentClawUsenet) return 2;
+  return 3;
+}
+
+/**
+ * Enforce the requested source order without disturbing configured ordering
+ * inside each source/cache bucket. Unknown cache state follows the existing
+ * convention and is treated as cached; explicit uncached results go last.
+ */
+export function orderPreferredSources(streams: ParsedStream[]): ParsedStream[] {
+  const buckets = new Map<string, ParsedStream[]>();
+  for (const stream of streams) {
+    const cacheTier = stream.service?.cached === false ? 1 : 0;
+    const key = `${cacheTier}:${preferredSourceTier(stream)}`;
+    const bucket = buckets.get(key) ?? [];
+    bucket.push(stream);
+    buckets.set(key, bucket);
+  }
+
+  const ordered: ParsedStream[] = [];
+  for (let cacheTier = 0; cacheTier <= 1; cacheTier++) {
+    for (let sourceTier = 0; sourceTier <= 3; sourceTier++) {
+      ordered.push(...(buckets.get(`${cacheTier}:${sourceTier}`) ?? []));
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Apply TorrentClaw's resolution/size preference only within groups already
+ * established by higher-priority configured criteria. This prevents, for
+ * example, an uncached TorrentClaw result from leapfrogging cached results.
  */
 export function orderTorrentClawStreams(
   streams: ParsedStream[],
   userData: UserData,
-  resolutionDirection: 'asc' | 'desc'
+  resolutionDirection: 'asc' | 'desc',
+  groupKeyFor: (stream: ParsedStream) => string = () => ''
 ): ParsedStream[] {
-  const positions: number[] = [];
-  const torrentClawStreams: ParsedStream[] = [];
+  const groups = new Map<
+    string,
+    { positions: number[]; streams: ParsedStream[] }
+  >();
   streams.forEach((stream, index) => {
     if (!isTorrentClawStream(stream)) return;
-    positions.push(index);
-    torrentClawStreams.push(stream);
+    const key = groupKeyFor(stream);
+    const group = groups.get(key) ?? { positions: [], streams: [] };
+    group.positions.push(index);
+    group.streams.push(stream);
+    groups.set(key, group);
   });
 
-  if (torrentClawStreams.length < 2) return streams;
-
+  const reordered = [...streams];
   const preferred = userData.preferredResolutions || [];
   const defaultOrder = constants.RESOLUTIONS;
   const resolutionRank = (stream: ParsedStream) => {
@@ -58,19 +109,21 @@ export function orderTorrentClawStreams(
     );
   };
 
-  const reordered = [...streams];
-  torrentClawStreams.sort((left, right) => {
-    const rankDifference = resolutionRank(left) - resolutionRank(right);
-    if (rankDifference !== 0) {
-      return resolutionDirection === 'desc'
-        ? rankDifference
-        : -rankDifference;
-    }
-    return (right.size ?? 0) - (left.size ?? 0);
-  });
-  positions.forEach((position, index) => {
-    reordered[position] = torrentClawStreams[index]!;
-  });
+  for (const { positions, streams: torrentClawStreams } of groups.values()) {
+    if (torrentClawStreams.length < 2) continue;
+    torrentClawStreams.sort((left, right) => {
+      const rankDifference = resolutionRank(left) - resolutionRank(right);
+      if (rankDifference !== 0) {
+        return resolutionDirection === 'desc'
+          ? rankDifference
+          : -rankDifference;
+      }
+      return (right.size ?? 0) - (left.size ?? 0);
+    });
+    positions.forEach((position, index) => {
+      reordered[position] = torrentClawStreams[index]!;
+    });
+  }
   return reordered;
 }
 
@@ -136,80 +189,51 @@ class StreamSorter {
       }
     }
 
-    let sortedStreams = [];
+    // Cache each key once instead of recalculating it on every comparison.
+    const sortGroup = (items: ParsedStream[], criteria: SortCriterion[]) => {
+      const keys = new Map(
+        items.map((item) => [item, this.dynamicSortKey(item, criteria, type)])
+      );
+      const sorted = items.slice().sort((a, b) => {
+        const left = keys.get(a)!;
+        const right = keys.get(b)!;
+        for (let i = 0; i < left.length; i++) {
+          if (left[i] < right[i]) return -1;
+          if (left[i] > right[i]) return 1;
+        }
+        return 0;
+      });
+      const index = criteria.findIndex((rule) => rule.key === 'resolution');
+      if (index < 0) return sorted;
+      return orderTorrentClawStreams(
+        sorted,
+        this.userData,
+        criteria[index].direction,
+        (item) =>
+          JSON.stringify(keys.get(item)!.slice(0, index), (_, value) =>
+            typeof value === 'number' && !Number.isFinite(value)
+              ? String(value)
+              : value
+          )
+      );
+    };
 
-    if (
+    const ranked =
       cachedSortCriteria?.length &&
       uncachedSortCriteria?.length &&
-      primarySortCriteria.length > 0 &&
-      primarySortCriteria[0].key === 'cached'
-    ) {
-      logger.debug(
-        'splitting streams into cached and uncached with separate sort criteria'
-      );
-      const cachedStreams = streams.filter(
-        (stream) => stream.service?.cached || stream.service === undefined // streams without a service can be considered as 'cached'
-      );
-      const uncachedStreams = streams.filter(
-        (stream) => stream.service?.cached === false
-      );
-
-      // sort the 2 lists separately, and put them after the other, depending on the direction of cached
-      const cachedSorted = cachedStreams.slice().sort((a, b) => {
-        const aKey = this.dynamicSortKey(a, cachedSortCriteria, type);
-        const bKey = this.dynamicSortKey(b, cachedSortCriteria, type);
-        for (let i = 0; i < aKey.length; i++) {
-          if (aKey[i] < bKey[i]) return -1;
-          if (aKey[i] > bKey[i]) return 1;
-        }
-        return 0;
-      });
-
-      const uncachedSorted = uncachedStreams.slice().sort((a, b) => {
-        const aKey = this.dynamicSortKey(a, uncachedSortCriteria, type);
-        const bKey = this.dynamicSortKey(b, uncachedSortCriteria, type);
-        for (let i = 0; i < aKey.length; i++) {
-          if (aKey[i] < bKey[i]) return -1;
-          if (aKey[i] > bKey[i]) return 1;
-        }
-        return 0;
-      });
-
-      if (primarySortCriteria[0].direction === 'desc') {
-        sortedStreams = [...cachedSorted, ...uncachedSorted];
-      } else {
-        sortedStreams = [...uncachedSorted, ...cachedSorted];
-      }
-    } else {
-      logger.debug({ criteria: primarySortCriteria }, 'using sort criteria');
-      sortedStreams = streams.slice().sort((a, b) => {
-        const aKey = this.dynamicSortKey(a, primarySortCriteria, type);
-        const bKey = this.dynamicSortKey(b, primarySortCriteria, type);
-
-        for (let i = 0; i < aKey.length; i++) {
-          if (aKey[i] < bKey[i]) return -1;
-          if (aKey[i] > bKey[i]) return 1;
-        }
-        return 0;
-      });
-    }
-
-    const resolutionCriterion = primarySortCriteria.find(
-      (criterion) => criterion.key === 'resolution'
-    );
-    sortedStreams = orderTorrentClawStreams(
-      sortedStreams,
-      this.userData,
-      resolutionCriterion?.direction || 'desc'
-    );
-
-    const pinnedParts = [];
-    if (pinnedToTopStreams.length > 0) {
-      pinnedParts.push(`${pinnedToTopStreams.length} pinned to top`);
-    }
-    if (pinnedToBottomStreams.length > 0) {
-      pinnedParts.push(`${pinnedToBottomStreams.length} pinned to bottom`);
-    }
+      primarySortCriteria[0]?.key === 'cached'
+        ? [
+            ...sortGroup(
+              streams.filter((s) => s.service?.cached !== false),
+              cachedSortCriteria
+            ),
+            ...sortGroup(
+              streams.filter((s) => s.service?.cached === false),
+              uncachedSortCriteria
+            ),
+          ]
+        : sortGroup(streams, primarySortCriteria);
+    const sortedStreams = orderPreferredSources(ranked);
     logger.debug(
       {
         sorted: sortedStreams.length,

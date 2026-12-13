@@ -60,7 +60,10 @@ router.get(
     try {
       const cfg = parseConfig(req.params.config);
       const { type, id } = req.params;
-      const langs = (cfg.languages || 'en').split(',').map((l) => l.trim()).filter(Boolean);
+      const langs = (cfg.languages || 'en')
+        .split(',')
+        .map((l) => l.trim())
+        .filter(Boolean);
 
       // Resolve query title via MetadataService
       const metadataService = new MetadataService({});
@@ -68,12 +71,15 @@ router.get(
 
       try {
         const parsed = IdParser.parse(id, type);
-        const meta = parsed ? await metadataService.getMetadata(parsed, (type as any) || 'series') : null;
+        const meta = parsed
+          ? await metadataService.getMetadata(parsed, (type as any) || 'series')
+          : null;
         if (meta?.title) {
           if (type === 'series') {
-            const parts = id.split(':');
-            const season = parts[1] ? Number(parts[1]) : undefined;
-            const episode = parts[2] ? Number(parts[2]) : undefined;
+            const season = parsed?.season ? Number(parsed.season) : undefined;
+            const episode = parsed?.episode
+              ? Number(parsed.episode)
+              : undefined;
             if (season !== undefined && episode !== undefined) {
               queryTitle = `${meta.title} S${season.toString().padStart(2, '0')}E${episode.toString().padStart(2, '0')}`;
             } else {
@@ -84,7 +90,10 @@ router.get(
           }
         }
       } catch (err: any) {
-        logger.debug({ err: err?.message, id }, 'Could not resolve metadata title for subtitles');
+        logger.debug(
+          { err: err?.message, id },
+          'Could not resolve metadata title for subtitles'
+        );
       }
 
       if (!queryTitle) {
@@ -115,7 +124,8 @@ router.get(
         flatItems = flatItems.filter((i) => i.hearing_impaired);
       }
 
-      const baseUrl = appConfig.bootstrap.baseUrl || `http://${req.headers.host}`;
+      const baseUrl =
+        appConfig.bootstrap.baseUrl || `http://${req.headers.host}`;
       const formatted = formatDeepbridSubtitles(
         flatItems,
         baseUrl,
@@ -140,6 +150,10 @@ router.get(
   ) => {
     try {
       const { fileId } = req.params;
+      if (!/^[1-9]\d{0,15}$/.test(fileId)) {
+        res.status(400).end();
+        return;
+      }
       const downloadUrl = `${DEEPBRID_SUBTITLE_BASE}/web/sub/osdownload?file_id=${encodeURIComponent(
         fileId
       )}`;

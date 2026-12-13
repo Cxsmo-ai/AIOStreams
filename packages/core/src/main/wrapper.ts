@@ -1,3 +1,4 @@
+import { liveManifest } from '../presets/scrapistLive.js';
 import {
   Addon,
   AddonCatalog,
@@ -355,8 +356,12 @@ export class Wrapper {
       }
     };
 
-    if (ttl <= 0 || options?.bypassCache) return fetchNow();
-    return manifestCache.getOrRevalidate(cacheKey, fetchNow, refresh, ttl);
+    const manifest = await (ttl <= 0 || options?.bypassCache
+      ? fetchNow()
+      : manifestCache.getOrRevalidate(cacheKey, fetchNow, refresh, ttl));
+    return this.addon.preset.type === 'scrapist-tv'
+      ? liveManifest(manifest)
+      : manifest;
   }
 
   async getStreams(
@@ -365,6 +370,7 @@ export class Wrapper {
     onProgress?: (streams: ParsedStream[]) => Promise<void> | void,
     signal?: AbortSignal
   ): Promise<ParsedStream[]> {
+    if (this.addon.preset.type === 'scrapist-tv' && type !== 'tv') return [];
     const validator = (data: any): Stream[] => {
       return this.validateArray(data.streams, StreamSchema, 'streams');
     };
@@ -409,9 +415,7 @@ export class Wrapper {
             const parser = new (this.preset.getParser())(this.addon);
             const parsedStreams = rawStreams
               .flatMap((stream) => parser.parse(stream))
-              .filter(
-                (stream): stream is ParsedStream => !('skip' in stream)
-              );
+              .filter((stream): stream is ParsedStream => !('skip' in stream));
             await onProgress(parsedStreams);
           }
         : undefined,
@@ -491,6 +495,7 @@ export class Wrapper {
     id: string,
     extras?: string
   ): Promise<MetaPreview[]> {
+    if (this.addon.preset.type === 'scrapist-tv' && type !== 'tv') return [];
     const validator = (data: any): MetaPreview[] => {
       // A guide catalog asked for a date answers with whole metas, programmes included.
       return this.validateArray(
@@ -524,6 +529,8 @@ export class Wrapper {
   }
 
   async getMeta(type: string, id: string): Promise<ParsedMeta> {
+    if (this.addon.preset.type === 'scrapist-tv' && type !== 'tv')
+      throw new Error('Scrapist TV only supports channels');
     const validator = (data: any): Meta => {
       const parsed = MetaSchema.safeParse(data.meta);
       if (!parsed.success) {
@@ -886,10 +893,7 @@ export class Wrapper {
         : url;
       const res = await makeRequest(requestUrl, {
         timeout: requestTimeout,
-        signal: AbortSignal.any([
-          signal,
-          AbortSignal.timeout(requestTimeout),
-        ]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeout)]),
         headers: this.addon.headers,
         internalHeaders: this.addon.internalHeaders,
         forwardIp: this.addon.ip,
@@ -900,7 +904,8 @@ export class Wrapper {
       }
 
       if (progressiveDeepbrid) {
-        if (!res.body) throw new Error('Progressive addon response has no body.');
+        if (!res.body)
+          throw new Error('Progressive addon response has no body.');
         const validate = (streams: unknown[]) =>
           validator({ streams }) as unknown as Stream[];
         return (await readProgressiveArray(

@@ -53,9 +53,7 @@ function requestedSubtitleParts(query: string) {
     ? Number(episodeMatch[2] ?? episodeMatch[4] ?? episodeMatch[6])
     : undefined;
   const title = normaliseSearchText(
-    raw
-      .replace(episodeMatch?.[0] ?? '', ' ')
-      .replace(yearMatch?.[0] ?? '', ' ')
+    raw.replace(episodeMatch?.[0] ?? '', ' ').replace(yearMatch?.[0] ?? '', ' ')
   );
   return {
     title,
@@ -77,7 +75,10 @@ function releaseEpisode(value: string) {
   };
 }
 
-function releaseCore(value: string, requested: ReturnType<typeof requestedSubtitleParts>) {
+function releaseCore(
+  value: string,
+  requested: ReturnType<typeof requestedSubtitleParts>
+) {
   let text = value.replace(/^\[[^\]]+\]\s*/, '');
   const marker = releaseEpisode(text);
   if (marker) text = text.slice(0, marker.index);
@@ -102,25 +103,34 @@ export function matchesDeepbridSubtitleQuery(
 ) {
   const requested = requestedSubtitleParts(query);
   if (!requested.title) return false;
-  if (requested.year && item.year && Number(item.year) !== requested.year) return false;
+  if (requested.year && item.year && Number(item.year) !== requested.year)
+    return false;
 
-  const candidates = [item.file_name, item.release, item.title]
-    .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()));
+  const candidates = [item.file_name, item.release, item.title].filter(
+    (value): value is string =>
+      typeof value === 'string' && Boolean(value.trim())
+  );
   const episodeMarkers = candidates
     .map((value) => releaseEpisode(value))
-    .filter((value): value is NonNullable<ReturnType<typeof releaseEpisode>> => Boolean(value));
+    .filter((value): value is NonNullable<ReturnType<typeof releaseEpisode>> =>
+      Boolean(value)
+    );
   if (
     requested.season !== undefined &&
     requested.episode !== undefined &&
-    episodeMarkers.some(
-      (marker) =>
-        marker.season !== requested.season || marker.episode !== requested.episode
-    )
+    (episodeMarkers.length === 0 ||
+      episodeMarkers.some(
+        (marker) =>
+          marker.season !== requested.season ||
+          marker.episode !== requested.episode
+      ))
   ) {
     return false;
   }
 
-  return candidates.some((value) => releaseCore(value, requested) === requested.title);
+  return candidates.some(
+    (value) => releaseCore(value, requested) === requested.title
+  );
 }
 
 export function filterDeepbridSubtitles(
@@ -132,16 +142,21 @@ export function filterDeepbridSubtitles(
   const seen = new Set<string>();
   return items.filter((item) => {
     const fileId = String(item.file_id ?? '').trim();
-    if (!/^\d+$/.test(fileId) || Number(fileId) <= 0 || seen.has(fileId)) return false;
+    if (!/^\d+$/.test(fileId) || Number(fileId) <= 0 || seen.has(fileId))
+      return false;
     const itemLanguage = normaliseLanguage(item.lang)?.toLowerCase();
-    if (requestedLanguage && itemLanguage && itemLanguage !== requestedLanguage) return false;
+    if (requestedLanguage && itemLanguage && itemLanguage !== requestedLanguage)
+      return false;
     if (!matchesDeepbridSubtitleQuery(item, query)) return false;
     seen.add(fileId);
     return true;
   });
 }
 
-const subtitleSearchCache = Cache.getInstance<string, DeepbridOpenSubtitleItem[]>(
+const subtitleSearchCache = Cache.getInstance<
+  string,
+  DeepbridOpenSubtitleItem[]
+>(
   // v2 invalidates entries created before exact title/episode validation was
   // added; otherwise a stale fuzzy result could survive for an hour.
   'deepbrid:subtitles:search:v2',
@@ -214,32 +229,44 @@ export function formatDeepbridSubtitles(
   const limit = Number.isFinite(maxResults)
     ? Math.max(0, Math.floor(maxResults))
     : 0;
-  return items.filter((item) => /^\d+$/.test(String(item.file_id ?? ''))).slice(0, limit).map((item) => {
-    const rawLang = typeof item.lang === 'string' && item.lang.trim() ? item.lang.trim() : 'en';
-    const langName = normaliseLanguage(rawLang) || rawLang;
-    const langCode = languageToCode(langName)?.toLowerCase() || rawLang.toLowerCase();
-    
-    // Clean release/title
-    const releaseTitle = (item.release || item.file_name || item.title || 'OpenSubtitles')
-      .replace(/\.srt$|\.vtt$/i, '')
-      .trim();
+  return items
+    .filter((item) => /^\d+$/.test(String(item.file_id ?? '')))
+    .slice(0, limit)
+    .map((item) => {
+      const rawLang =
+        typeof item.lang === 'string' && item.lang.trim()
+          ? item.lang.trim()
+          : 'en';
+      const langName = normaliseLanguage(rawLang) || rawLang;
+      const langCode =
+        languageToCode(langName)?.toLowerCase() || rawLang.toLowerCase();
 
-    const hiTag = item.hearing_impaired ? ' [SDH]' : '';
-    const aiTag = item.ai_translated ? ' [AI]' : '';
-    const dlCount = item.downloads ? ` (${item.downloads} dl)` : '';
+      // Clean release/title
+      const releaseTitle = (
+        item.release ||
+        item.file_name ||
+        item.title ||
+        'OpenSubtitles'
+      )
+        .replace(/\.srt$|\.vtt$/i, '')
+        .trim();
 
-    // Standard Stremio Subtitle specification
-    const displayTitle = `[DB] ${releaseTitle}${hiTag}${aiTag}${dlCount}`;
-    const cleanFilename = `${encodeURIComponent(
-      releaseTitle.replace(/[^a-zA-Z0-9.-]/g, '_')
-    )}.vtt`;
-    const url = `${root}/builtins/deepbrid-subtitles/download/${item.file_id}/${cleanFilename}`;
+      const hiTag = item.hearing_impaired ? ' [SDH]' : '';
+      const aiTag = item.ai_translated ? ' [AI]' : '';
+      const dlCount = item.downloads ? ` (${item.downloads} dl)` : '';
 
-    return {
-      id: `deepbrid-os-${item.file_id}`,
-      url,
-      lang: langCode,
-      title: displayTitle,
-    };
-  });
+      // Standard Stremio Subtitle specification
+      const displayTitle = `[DB] ${releaseTitle}${hiTag}${aiTag}${dlCount}`;
+      const cleanFilename = `${encodeURIComponent(
+        releaseTitle.replace(/[^a-zA-Z0-9.-]/g, '_')
+      )}.vtt`;
+      const url = `${root}/builtins/deepbrid-subtitles/download/${item.file_id}/${cleanFilename}`;
+
+      return {
+        id: `deepbrid-os-${item.file_id}`,
+        url,
+        lang: langCode,
+        title: displayTitle,
+      };
+    });
 }

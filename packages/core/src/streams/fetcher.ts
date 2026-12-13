@@ -161,7 +161,10 @@ class StreamFetcher {
     // cumulative raw snapshot. The normal fetch path never installs this
     // callback and therefore has exactly the same work and ordering as before.
     const progressiveStreams = new Map<string, ParsedStream>();
-    const progressiveErrors = new Map<string, { title?: string; description?: string }>();
+    const progressiveErrors = new Map<
+      string,
+      { title?: string; description?: string }
+    >();
     let progressiveCallback = Promise.resolve();
     const reportProgress = onProgress
       ? (progress: {
@@ -208,6 +211,9 @@ class StreamFetcher {
     }
 
     addons = addons.filter((addon) => {
+      // Scrapist's combined manifest also lists VOD. Use Torznab for those.
+      if (addon.preset.type === 'scrapist-tv' && queryType !== 'tv')
+        return false;
       if (
         addon.mediaTypes &&
         addon.mediaTypes.length > 0 &&
@@ -368,7 +374,9 @@ class StreamFetcher {
       if (reportProgress) {
         // Preserve the configured addon order for the eventual final result,
         // while reporting each completed addon immediately.
-        const slots = new Array<Awaited<ReturnType<typeof fetchFromAddon>>>(addons.length);
+        const slots = new Array<Awaited<ReturnType<typeof fetchFromAddon>>>(
+          addons.length
+        );
         const arrivals: Array<Awaited<ReturnType<typeof fetchFromAddon>>> = [];
         const partialByAddon = new Map<string, ParsedStream[]>();
         await Promise.all(

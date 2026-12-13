@@ -21,7 +21,7 @@ import {
 import { nzbContentKey } from '../release-blocklist/keys.js';
 import type { StreamContext } from '../streams/context.js';
 import { createLogger, hasTrackLists } from '../utils/index.js';
-import { applyMediaInfo } from './apply.js';
+import { applyMediaInfo, hasTrueSpec } from './apply.js';
 import { mediaInfoIdentity, type MediaInfoIdentity } from './identity.js';
 import type { MediaInfoRecord, MediaTrack } from './record.js';
 import { REMOTE_ORIGIN_PREFIX, remoteRows } from './remote.js';
@@ -333,7 +333,7 @@ export async function resolveStoredMediaInfo(
 ): Promise<void> {
   const eligible: [ParsedStream, MediaInfoIdentity][] = [];
   for (const stream of streams) {
-    if (hasTrackLists(stream.parsedFile)) continue;
+    if (hasTrueSpec(stream) || hasTrackLists(stream.parsedFile)) continue;
     const identity = mediaInfoIdentity(stream);
     if (identity) eligible.push([stream, identity]);
   }
