@@ -13,6 +13,12 @@ import { StreamParser } from '../parser/index.js';
 import { serverBase } from '../builtins/xtream/api.js';
 
 class XtreamStreamParser extends StreamParser {
+  protected override getExtras(stream: Stream): ParsedStream['extra'] {
+    return stream.name?.startsWith('Xtream VOD')
+      ? { formattingPassthrough: true }
+      : undefined;
+  }
+
   protected override getParsedFile(): ParsedFile | undefined {
     return undefined;
   }

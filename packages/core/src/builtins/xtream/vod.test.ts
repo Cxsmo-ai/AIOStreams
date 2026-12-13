@@ -39,6 +39,12 @@ test('Xtream manifest, pagination, search and movie/episode handoff', async (t) 
           container_extension: 'mkv',
         }));
       return {
+        info: {
+          year: 2024,
+          duration_secs: 6120,
+          video: { height: 1080, codec_name: 'hevc' },
+          audio: { codec_name: 'eac3', channel_layout: '5.1' },
+        },
         episodes: {
           2: [
             {
@@ -79,6 +85,16 @@ test('Xtream manifest, pagination, search and movie/episode handoff', async (t) 
       );
     const target = meta.videos?.[0].id ?? id;
     const streams = await addon.getStreams(type, target);
+    assert.equal(
+      streams[0].name,
+      type === 'movie' ? 'Xtream VOD  •  1080p' : 'Xtream VOD'
+    );
+    assert.equal(
+      streams[0].description,
+      type === 'movie'
+        ? 'Café Noir 100 (2024)\n1h 42m · HEVC · Dolby Digital Plus 5.1 · MKV'
+        : 'Café Noir 100 (2024)\nS01E03 · First\nMP4'
+    );
     assert.equal(
       StreamSchema.parse(streams[0]).url,
       login.server +

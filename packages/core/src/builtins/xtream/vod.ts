@@ -10,6 +10,82 @@ const row = (v: unknown): Row =>
 const rows = (v: unknown) => (Array.isArray(v) ? v.map(row) : []);
 const str = (v: unknown) =>
   typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
+const text = (value: unknown) =>
+  str(value)
+    .replace(/(?:\w+:\/\/|www\.|(?:token|password|username|api_key)=)\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+
+function sourceCard(meta: Meta, id: string, file: Row, ext: string) {
+  const episode = meta.videos?.find((v) => v.id === id);
+  const info = episode ? row(file.info) : file;
+  const video = row(info.video),
+    audio = row(info.audio);
+  const height = Number(video.height);
+  const resolution =
+    Number.isInteger(height) && height >= 144 && height <= 8640
+      ? height + 'p'
+      : '';
+  const year = str(meta.releaseInfo);
+  const name = text(meta.name) || 'Xtream';
+  const title = year && !name.includes(year) ? name + ' (' + year + ')' : name;
+  const pad = (v: number) => String(v).padStart(2, '0');
+  const code = episode
+    ? 'S' + pad(episode.season!) + 'E' + pad(episode.episode!)
+    : '';
+  const episodeName = text(episode?.title);
+  const episodeLine =
+    episodeName.toUpperCase().includes(code) && code
+      ? episodeName
+      : [code, episodeName].filter(Boolean).join(' · ');
+  const codecs: Record<string, string> = {
+    h264: 'H.264',
+    hevc: 'HEVC',
+    av1: 'AV1',
+    aac: 'AAC',
+    ac3: 'Dolby Digital',
+    eac3: 'Dolby Digital Plus',
+    dts: 'DTS',
+    truehd: 'TrueHD',
+    opus: 'Opus',
+    flac: 'FLAC',
+  };
+  const codec = (value: unknown) => {
+    const key = str(value).toLowerCase();
+    return Object.hasOwn(codecs, key)
+      ? codecs[key]
+      : /^[a-z0-9]{2,9}$/.test(key)
+        ? key.toUpperCase()
+        : '';
+  };
+  const layout = str(audio.channel_layout);
+  const sound = [
+    codec(audio.codec_name),
+    /^(?:mono|stereo|\d\.\d)(?:\(side\))?$/i.test(layout) ? layout : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const seconds = Number(info.duration_secs);
+  const minutes =
+    Number.isFinite(seconds) && seconds >= 60 ? Math.round(seconds / 60) : 0;
+  const runtime = minutes
+    ? [
+        minutes >= 60 ? Math.floor(minutes / 60) + 'h' : '',
+        minutes % 60 ? (minutes % 60) + 'm' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : '';
+  const details = [runtime, codec(video.codec_name), sound, ext.toUpperCase()]
+    .filter(Boolean)
+    .join(' · ');
+  return {
+    name: ['Xtream VOD', resolution].filter(Boolean).join('  •  '),
+    description: [title, episodeLine, details].filter(Boolean).join('\n'),
+  };
+}
+
 const image = (v: unknown) =>
   /^https?:\/\//i.test(str(v)) ? str(v) : undefined;
 const split = (v: unknown) =>
@@ -210,7 +286,8 @@ export class Vod {
   async streams(type: Kind, id: string): Promise<Stream[]> {
     const root = this.root(type, id);
     if (!/^\d+$/.test(root)) return [];
-    const file = (await this.details(type, root)).files.get(id);
+    const { meta, files } = await this.details(type, root);
+    const file = files.get(id);
     if (!file) return [];
     const ext =
       str(file.container_extension).replace(/^\./, '').toLowerCase() || 'mp4';
@@ -218,8 +295,7 @@ export class Vod {
     const url = this.client.mediaUrl(type, fileId, ext);
     return [
       {
-        name: 'Xtream',
-        description: 'VOD · ' + ext.toUpperCase(),
+        ...sourceCard(meta, id, file, ext),
         url,
         behaviorHints: { notWebReady: true },
       },
