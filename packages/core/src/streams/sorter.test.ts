@@ -45,6 +45,19 @@ function sorter(
 
 const movieContext = { type: 'movie', isAnime: false } as StreamContext;
 
+test('wrapped NZBs keep indexer priority and pins stay within cache tiers', async () => {
+  const pinned = sourceStream('uncached', 'Harbrr', false);
+  pinned.addon.pinPosition = 'top';
+  const nzb = sourceStream('nzb', 'Deepbrid', true);
+  nzb.indexer = 'TorrentClaw';
+  nzb.nzbUrl = 'https://example.com/fixture.nzb';
+  const result = await sorter([]).sort([
+    pinned, sourceStream('other', 'Other', true), nzb,
+    sourceStream('tc', 'TorrentClaw', true),
+  ], movieContext);
+  assert.deepEqual(result.map(s => s.id), ['tc', 'nzb', 'other', 'uncached']);
+});
+
 function sourceStream(
   id: string,
   name: string,

@@ -17,6 +17,7 @@ function isTorrentClawStream(stream: ParsedStream): boolean {
   })();
 
   return (
+    /torrent[\s_-]*claw/i.test(stream.indexer ?? '') ||
     addon.preset?.type === 'torrentclaw' ||
     addonIdentifier.includes('torrentclaw') ||
     addonName.includes('torrentclaw') ||
@@ -37,9 +38,12 @@ function preferredSourceTier(stream: ParsedStream): number {
   const isTorrentClaw = isTorrentClawStream(stream);
   const isTorrentClawUsenet =
     isTorrentClaw &&
-    (addonName.includes('usenet') || presetType === 'deepbrid-usenet');
+    (Boolean(stream.nzbUrl) ||
+      stream.type === 'usenet' ||
+      /usenet|nzb/i.test([addonName, addonIdentifier, stream.indexer].join(' ')) ||
+      presetType === 'deepbrid-usenet');
 
-  if (addonName.includes('harbrr') || addonIdentifier.includes('harbrr')) {
+  if (/harbrr/i.test([addonName, addonIdentifier, presetType, stream.indexer].join(' '))) {
     return 0;
   }
   if (isTorrentClaw && !isTorrentClawUsenet) return 1;
@@ -233,7 +237,11 @@ class StreamSorter {
             ),
           ]
         : sortGroup(streams, primarySortCriteria);
-    const sortedStreams = orderPreferredSources(ranked);
+    const sortedStreams = orderPreferredSources([
+      ...pinnedToTopStreams,
+      ...ranked,
+      ...pinnedToBottomStreams,
+    ]);
     logger.debug(
       {
         sorted: sortedStreams.length,
@@ -243,7 +251,7 @@ class StreamSorter {
       },
       'sort complete'
     );
-    return [...pinnedToTopStreams, ...sortedStreams, ...pinnedToBottomStreams];
+    return sortedStreams;
   }
 
   private dynamicSortKey(

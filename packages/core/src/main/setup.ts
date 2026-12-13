@@ -572,7 +572,7 @@ export function buildResources(ctx: AIOStreamsContext): void {
               type: catalog.type,
               id: `${addon.instanceId}.tc-streaming-${sp.id}`,
               name: sp.name,
-              extra: [],
+              extra: catalog.extra?.filter((e) => e.name === 'skip') ?? [],
             });
           }
         } else {
@@ -646,14 +646,7 @@ export function buildResources(ctx: AIOStreamsContext): void {
       cat.name = 'What you guys should watch';
     }
     cat.name = cat.name.replace(/·\s*·/g, '·').replace(/\s+/g, ' ').trim();
-    if (!cat.extra) {
-      cat.extra = [{ name: 'skip' }];
-    } else if (
-      !cat.extra.some((e) => e.name === 'skip') &&
-      !cat.extra.some((e) => e.name === 'search' && e.isRequired)
-    ) {
-      cat.extra.push({ name: 'skip' });
-    }
+    // Preserve upstream pagination capabilities; clients use these to request pages.
   }
 
   const newCatalogsDisabled = new Set(ctx.userData.newCatalogsDisabled);

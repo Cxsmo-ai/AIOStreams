@@ -1,7 +1,26 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isNsfwContent, filterNsfwCatalogItems } from './catalog.js';
+import { isNsfwContent, filterNsfwCatalogItems, fetchRawCatalogItems } from './catalog.js';
+import { Wrapper } from './wrapper.js';
+import { ExtrasParser } from '../utils/extras.js';
+
+test('nonpaged TV rows load once without synthetic skip', async (t) => {
+  const ctx = {
+    addons: [{ instanceId: 'tv', manifestUrl: 'https://example.com/manifest.json',
+      preset: { type: 'scrapist-tv' } }],
+    manifests: { tv: { catalogs: [{ id: 'one', type: 'tv' }] } },
+    userData: {},
+  } as unknown as Parameters<typeof fetchRawCatalogItems>[0];
+  const calls = t.mock.method(Wrapper.prototype, 'getCatalog', async () => [
+    { id: 'station', name: 'News', type: 'tv' },
+  ]);
+  const page = (skip: number) => fetchRawCatalogItems(ctx, 'tv', 'one', 'tv', new ExtrasParser('skip=' + skip));
+  assert.equal((await page(0)).items.length, 1);
+  assert.equal((await page(1)).items.length, 0);
+  assert.equal(calls.mock.callCount(), 1);
+  assert.ok(!calls.mock.calls[0].arguments[2]);
+});
 import type { MetaPreview } from '../db/schemas.js';
 
 test('isNsfwContent flags adult keywords in title, description, or genres', () => {

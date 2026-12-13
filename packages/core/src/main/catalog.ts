@@ -188,6 +188,14 @@ export async function fetchRawCatalogItems(
   if (parsedExtras?.genre === 'None') {
     parsedExtras.genre = undefined;
   }
+  const declared = ctx.manifests[addonInstanceId]?.catalogs?.find(
+    (row) => row.id === catalogId && row.type === actualType
+  );
+  if (declared && parsedExtras?.has('skip') &&
+      !declared.extra?.some((entry) => entry.name === 'skip')) {
+    if ((parsedExtras.skip ?? 0) > 0) return { success: true, items: [] };
+    parsedExtras.skip = undefined;
+  }
   const extrasString = parsedExtras?.toString();
 
   try {
@@ -198,49 +206,7 @@ export async function fetchRawCatalogItems(
       extrasString
     );
 
-    // Deep catalog fetching: fetch additional pages in parallel to keep latency low (~3s) while populating up to 200 items
-    if (
-      !parsedExtras?.search &&
-      catalog &&
-      catalog.length > 0 &&
-      catalog.length < 200
-    ) {
-      try {
-        const pageSize = catalog.length;
-        const startSkip = (parsedExtras?.skip || 0) + pageSize;
-        const pageSkips = [
-          startSkip,
-          startSkip + pageSize,
-          startSkip + pageSize * 2,
-        ];
-        const pageResults = await Promise.all(
-          pageSkips.map(async (skip) => {
-            try {
-              const nextExtras = new ExtrasParser(extrasString);
-              nextExtras.skip = skip;
-              return await new Wrapper(addon).getCatalog(
-                actualType,
-                catalogId,
-                nextExtras.toString()
-              );
-            } catch {
-              return [];
-            }
-          })
-        );
-        const seenIds = new Set(catalog.map((i) => i.id));
-        for (const pageItems of pageResults) {
-          if (Array.isArray(pageItems)) {
-            for (const item of pageItems) {
-              if (item?.id && !seenIds.has(item.id)) {
-                seenIds.add(item.id);
-                catalog.push(item);
-              }
-            }
-          }
-        }
-      } catch {}
-    }
+    // Return the requested page immediately. The client owns skip/pagination.
 
     logger.debug(
       {
