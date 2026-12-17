@@ -742,7 +742,14 @@ async function buildDebridStreams(
             private: result.private,
             sources: result.sources,
             index: result.file.index,
-            fileIndex: metadata ? undefined : original?.torrent?.fileIdx,
+            fileIndex:
+              result.service.id === 'torbox' &&
+              /\.iso$/i.test(result.file.name ?? '') &&
+              (result.file.index ?? -1) >= 0
+                ? result.file.index
+                : metadata
+                  ? undefined
+                  : original?.torrent?.fileIdx,
             cacheAndPlay:
               userData.cacheAndPlay?.enabled &&
               userData.cacheAndPlay?.streamTypes?.includes('torrent'),

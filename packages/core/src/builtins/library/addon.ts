@@ -1,5 +1,6 @@
 import { BaseDebridAddon, BaseDebridConfigSchema } from '../base/debrid.js';
 import { z } from 'zod';
+import { discImages } from '../../debrid/discs.js';
 import {
   createLogger,
   ParsedId,
@@ -434,6 +435,30 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
 
       const serviceMeta = constants.SERVICE_DETAILS[service.id];
       const encryptedStoreAuth = encryptedStoreAuths[service.id];
+      const images = service.id === 'torbox' ? discImages(torrent.files) : [];
+      for (const image of images) {
+        streams.push(
+          createLibraryStream(
+            {
+              id: torrent.serviceItemId!,
+              name: torrent.title,
+              hash: torrent.hash,
+              status: 'cached',
+              size: torrent.size,
+            },
+            service,
+            'torrent',
+            image.index,
+            image
+          )
+        );
+        streamServiceIds.push(service.id);
+      }
+      if (
+        images.length &&
+        !torrent.files?.some((f) => /\.(mkv|mp4|m2ts)$/i.test(f.name ?? ''))
+      )
+        continue;
 
       const fileInfo: FileInfo = {
         type: 'torrent',

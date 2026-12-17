@@ -1242,7 +1242,18 @@ export class StremThruService
         ? await this.config.torrentPlaybackResolver({
             downloadId: String(magnetDownload.id),
             fileId: file.index,
-            playbackInfo,
+            playbackInfo: /\.iso$/i.test(file.name ?? '')
+              ? {
+                  ...playbackInfo,
+                  torbox: {
+                    audioLanguage: 'auto',
+                    subtitleLanguage: 'off',
+                    ...playbackInfo.torbox,
+                    quality: 'native',
+                    appendFilename: true,
+                  },
+                }
+              : playbackInfo,
           })
         : undefined;
     const playbackLink =

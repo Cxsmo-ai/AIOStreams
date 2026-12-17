@@ -132,6 +132,7 @@ export async function matchTorrents(
       library: true,
       confirmed: true,
       indexer: sourceServiceId,
+      files: sourceServiceId === 'torbox' ? item.files : undefined,
       serviceItemId: item.id.toString(),
     });
   }
@@ -202,6 +203,32 @@ export async function searchTorrents(
         parsedId,
         service.id
       );
+      // The account listing omits file indexes. Inspect only matched disc candidates.
+      if (service.id === 'torbox' && debridService.getMagnet) {
+        for (const match of matched) {
+          const title = match.title ?? '';
+          if (
+            !match.serviceItemId ||
+            match.files?.length ||
+            !/\b(?:iso|bdmv|bd(?:25|50|66|100)|blu[ ._-]?ray)\b/i.test(title) ||
+            /\b(?:remux|x26[45]|mkv|mp4)\b/i.test(title)
+          )
+            continue;
+          try {
+            const detail = await debridService.getMagnet(match.serviceItemId);
+            match.files = detail.files?.map(
+              ({ name, size, index, complete }) => ({
+                name,
+                size,
+                index,
+                complete,
+              })
+            );
+          } catch {
+            // Preserve ordinary matching on transient provider errors.
+          }
+        }
+      }
       logger.info(`Matched torrents from service library`, {
         serviceId: service.id,
         totalItems: items.length,

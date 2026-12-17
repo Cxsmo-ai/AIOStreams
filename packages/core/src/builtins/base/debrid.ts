@@ -850,6 +850,12 @@ export abstract class BaseDebridAddon<T extends BaseDebridConfig> {
             private: torrentOrNzb.private,
             sources: torrentOrNzb.sources,
             index: torrentOrNzb.file.index,
+            fileIndex:
+              torrentOrNzb.service.id === 'torbox' &&
+              /\.iso$/i.test(torrentOrNzb.file.name ?? '') &&
+              (torrentOrNzb.file.index ?? -1) >= 0
+                ? torrentOrNzb.file.index
+                : undefined,
             cacheAndPlay:
               this.userData.cacheAndPlay?.enabled &&
               this.userData.cacheAndPlay?.streamTypes?.includes('torrent'),

@@ -1,3 +1,4 @@
+import { discImages, isDiscImage } from '../../debrid/discs.js';
 import {
   BuiltinServiceId,
   constants,
@@ -453,7 +454,25 @@ async function processTorrentsForDebridService(
         )
       : { name: torrent.title, size: torrent.size, index: -1 };
 
-    if (file) {
+    const images =
+      service.id === 'torbox' && (status === 'cached' || torrent.library)
+        ? discImages(
+            torrent.library && torrent.files?.length
+              ? torrent.files
+              : magnetCheckResult?.files
+          )
+        : [];
+    const selected = images.length
+      ? [
+          ...images,
+          ...(file && file.index !== -1 && !isDiscImage(file.name)
+            ? [file]
+            : []),
+        ]
+      : file
+        ? [file]
+        : [];
+    for (const file of selected) {
       const parsedMediaInfo = mergeParsedMediaInfos(
         torrent.parsedMediaInfo,
         parseMediaInfo(file.mediaInfo, file.mediaInfoSource)

@@ -1,3 +1,4 @@
+import { discLabel, isDiscImage } from './discs.js';
 import type { ParsedStream, UserData } from '../db/schemas.js';
 import { languageToCode } from '../utils/languages.js';
 import { getTorboxRouteConfig } from './torbox-config.js';
@@ -28,7 +29,10 @@ export function decorateTorboxStreams(
       globalCacheAndPlay?.enabled === true &&
       globalCacheAndPlay.streamTypes?.includes(type) === true;
     const cacheAndPlay = accountEnabled ?? inheritedCacheAndPlay;
-    const quality = route.quality;
+    const quality =
+      type === 'torrent' && isDiscImage(stream.filename)
+        ? 'native'
+        : route.quality;
     stream.torbox = {
       service: 'TB',
       mode: quality === 'native' ? 'native' : 'stream',
@@ -100,10 +104,14 @@ export function applyTorboxPresentation(
   stream: ParsedStream,
   formatted: { name: string; description?: string }
 ): { name: string; description: string } {
-  if (!stream.torbox) {
+  const label = discLabel(
+    stream.filename,
+    stream.folderName || stream.originalDescription
+  );
+  const lines = stream.torbox ? torboxPresentationLines(stream.torbox) : [];
+  if (label) lines.unshift('💿 ' + label);
+  if (!lines.length)
     return { name: formatted.name, description: formatted.description ?? '' };
-  }
-  const lines = torboxPresentationLines(stream.torbox);
   const existing = formatted.description ?? '';
   const description = existing.startsWith(lines[0])
     ? existing
