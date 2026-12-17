@@ -2,6 +2,7 @@ export * from './base.js';
 export * from './utils.js';
 export * from './stremthru.js';
 export * from './torbox.js';
+export * from './bdmv.js';
 export * from './torbox-client.js';
 export * from './torbox-config.js';
 export * from './torbox-device-flow.js';

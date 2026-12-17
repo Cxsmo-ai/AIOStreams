@@ -17,6 +17,7 @@ const URL_USERINFO_PATTERN = /(\/\/[^/@\s:]*:)([^/@\s]+)@/g;
 
 export function redactUrlParams(s: string): string {
   return s
+    .replace(/(\/debrid\/disc\/)[a-f0-9]{64}/gi, '$1<redacted>')
     .replace(URL_PARAM_PATTERN, `$1${REDACT_CENSOR}`)
     .replace(URL_USERINFO_PATTERN, `$1${REDACT_CENSOR}@`);
 }

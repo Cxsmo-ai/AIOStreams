@@ -30,7 +30,9 @@ export function decorateTorboxStreams(
       globalCacheAndPlay.streamTypes?.includes(type) === true;
     const cacheAndPlay = accountEnabled ?? inheritedCacheAndPlay;
     const quality =
-      type === 'torrent' && isDiscImage(stream.filename)
+      type === 'torrent' &&
+      (isDiscImage(stream.filename) ||
+        stream.url?.includes('/api/v1/debrid/disc/'))
         ? 'native'
         : route.quality;
     stream.torbox = {

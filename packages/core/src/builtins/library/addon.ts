@@ -1,6 +1,7 @@
 import { BaseDebridAddon, BaseDebridConfigSchema } from '../base/debrid.js';
 import { z } from 'zod';
 import { discImages } from '../../debrid/discs.js';
+import { bdmvStreams } from '../../debrid/bdmv.js';
 import {
   createLogger,
   ParsedId,
@@ -70,6 +71,7 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
 
   /** Each service with the configured sources it is used for. */
   private readonly services: LibraryService[];
+  private discSources: Stream[] = [];
 
   constructor(userData: LibraryAddonConfig, clientIp?: string) {
     super(userData, LibraryAddonConfigSchema, clientIp);
@@ -244,7 +246,33 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
       this.clientIp
     );
 
-    return buildMeta(id, item, service, narrowedItemType);
+    const meta = buildMeta(id, item, service, narrowedItemType);
+    if (
+      service.id === 'torbox' &&
+      itemType === 'torrent' &&
+      item.files?.some((f) => /\.(?:m2ts|bdmv|bdjo|mpls)$/i.test(f.name ?? ''))
+    ) {
+      const discs = await bdmvStreams(
+        appConfig.bootstrap.baseUrl,
+        service.credential,
+        itemId,
+        item.name ?? 'Blu-ray'
+      );
+      if (discs.length) {
+        meta.videos = [
+          ...discs.map((disc, i) => ({
+            id: id + ':disc-' + i,
+            title: disc.name,
+          })),
+          ...(meta.videos ?? []),
+        ];
+        meta.behaviorHints = {
+          ...meta.behaviorHints,
+          defaultVideoId: undefined,
+        };
+      }
+    }
+    return meta;
   }
 
   /**
@@ -263,9 +291,11 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
     type: string,
     id: string
   ): Promise<Stream[]> {
+    this.discSources = [];
     if (!id.startsWith(LIBRARY_ID_PREFIX)) {
       if (this.userData.skipProcessing) {
-        return this._getStreamsSkipProcessing(type, id);
+        const streams = await this._getStreamsSkipProcessing(type, id);
+        return [...this.discSources, ...streams];
       }
       const streams = await super.getStreams(type, id);
 
@@ -279,7 +309,7 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
         }
       }
 
-      return streams;
+      return [...this.discSources, ...streams];
     }
 
     // Library catalog stream request
@@ -319,6 +349,23 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
       this.clientIp
     );
 
+    if (
+      service.id === 'torbox' &&
+      itemType === 'torrent' &&
+      (fileIdentifier === 'default' || /^disc-\d+$/.test(fileIdentifier))
+    ) {
+      const discs = await bdmvStreams(
+        appConfig.bootstrap.baseUrl,
+        service.credential,
+        itemId,
+        item.name ?? 'Blu-ray'
+      );
+      if (fileIdentifier !== 'default') {
+        const disc = discs[Number(fileIdentifier.slice(5))];
+        return disc ? [disc] : [];
+      }
+      if (discs.length) return discs;
+    }
     // Determine which file to resolve
     let file: DebridFile | undefined;
     let fileIndex: number | undefined;
@@ -563,7 +610,36 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
     if (services.length === 0) return [];
     const metadata = await this.getSearchMetadata();
     if (!metadata.primaryTitle) return [];
-    return searchTorrents(services, metadata, parsedId, this.clientIp);
+    const matches = await searchTorrents(
+      services,
+      metadata,
+      parsedId,
+      this.clientIp
+    );
+    const tb = services.find((s) => s.id === 'torbox');
+    if (tb) {
+      for (const match of matches) {
+        if (match.indexer !== 'torbox' || !match.serviceItemId || !match.title)
+          continue;
+        if (
+          !match.files?.some((f) =>
+            /\.(?:bdmv|m2ts|bdjo|mpls)$/i.test(f.name ?? '')
+          ) &&
+          (!/\b(?:bdmv|blu[ ._-]?ray|bd50|bd66|bd100)\b/i.test(match.title) ||
+            /\b(?:x26[45]|remux|mkv|mp4|iso)\b/i.test(match.title))
+        )
+          continue;
+        this.discSources.push(
+          ...(await bdmvStreams(
+            appConfig.bootstrap.baseUrl,
+            tb.credential,
+            match.serviceItemId,
+            match.title
+          ))
+        );
+      }
+    }
+    return matches;
   }
 
   protected async _searchNzbs(parsedId: ParsedId): Promise<NZB[]> {

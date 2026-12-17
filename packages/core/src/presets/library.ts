@@ -6,6 +6,11 @@ import { StremThruPreset } from './stremthru.js';
 import { withInternalTimeoutMargin } from './timeout.js';
 
 class LibraryStreamParser extends BuiltinStreamParser {
+  protected override getExtras(stream: Stream): ParsedStream['extra'] {
+    return stream.url?.includes('/api/v1/debrid/disc/')
+      ? { formattingPassthrough: true }
+      : undefined;
+  }
   protected isInfoStream(stream: Stream): string | undefined {
     if (stream.name?.startsWith('🔄')) {
       return stream.name.replace('🔄', '').trim();

@@ -35,6 +35,8 @@ import { createResponse } from '../../utils/responses.js';
 const router: Router = Router();
 const logger = createLogger('server');
 
+import discRouter from './disc.js';
+router.use('/disc',discRouter);
 router.use(corsMiddleware);
 
 // block HEAD requests
