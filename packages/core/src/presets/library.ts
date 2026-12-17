@@ -6,6 +6,22 @@ import { StremThruPreset } from './stremthru.js';
 import { withInternalTimeoutMargin } from './timeout.js';
 
 class LibraryStreamParser extends BuiltinStreamParser {
+  override parse(stream: Stream) {
+    const parsed = super.parse(stream);
+    if (
+      !('skip' in parsed) &&
+      parsed.url?.startsWith(
+        appConfig.bootstrap.baseUrl.replace(/\/$/, '') + '/api/v1/debrid/disc/'
+      ) &&
+      /\/disc\/[a-f0-9]{64}\/BDMV\/index\.bdmv$/.test(parsed.url)
+    ) {
+      // Older cached disc entries have no builtin type; Stremio would omit their URL.
+      parsed.type = 'http';
+      parsed.passthrough = ['filter', 'episode', 'dedup', 'limit'];
+      parsed.extra = { ...parsed.extra, bdmvDisc: true };
+    }
+    return parsed;
+  }
   protected override getExtras(stream: Stream): ParsedStream['extra'] {
     return stream.url?.includes('/api/v1/debrid/disc/')
       ? { formattingPassthrough: true }

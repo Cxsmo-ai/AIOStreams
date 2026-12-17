@@ -56,11 +56,23 @@ test('disc route serves directory, index, certificate and range with isolated pr
       const u = new URL(input);
       if (u.pathname.endsWith('/mylist'))
         return Response.json({ data: { id: 42, files } });
-      if (u.pathname.endsWith('/requestdl'))
+      if (u.pathname.endsWith('/requestdl')) {
+        const nzb = u.pathname.includes('/usenet/');
+        assert.equal(
+          u.searchParams.get(nzb ? 'usenet_id' : 'torrent_id'),
+          '42'
+        );
         return Response.json({
-          data: 'https://cdn.torbox.app/' + u.searchParams.get('file_id'),
+          data:
+            (nzb ? 'https://edge.tb-cdn.earth/' : 'https://cdn.torbox.app/') +
+            (nzb ? '9' : '') +
+            u.searchParams.get('file_id'),
         });
-      assert.equal(u.hostname, 'cdn.torbox.app');
+      }
+      assert.equal(
+        u.hostname,
+        u.pathname.startsWith('/9') ? 'edge.tb-cdn.earth' : 'cdn.torbox.app'
+      );
       if (new Headers(init.headers).get('range'))
         return new Response(u.pathname.slice(1), {
           status: 206,
@@ -71,6 +83,12 @@ test('disc route serves directory, index, certificate and range with isolated pr
   );
   const sources = await bdmvStreams(base, 'fixture', '42', 'Sample');
   assert.equal(sources.length, 2);
+  const news = await bdmvStreams(base, 'fixture', '42', 'Sample UHD', 'usenet');
+  assert.equal(news.length, 2);
+  assert.equal(news[0].type, 'usenet');
+  assert.equal(sources[0].type, 'torrent');
+  assert.notEqual(news[0].url, sources[0].url);
+  assert.equal(await (await client(news[0].url!)).text(), '00009100');
   for (const [i, source] of sources.entries()) {
     assert.match(source.name!, /BD-J/);
     const url = source.url!;

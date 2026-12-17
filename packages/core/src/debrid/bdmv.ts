@@ -4,7 +4,17 @@ import type { Stream } from '../db/schemas.js';
 
 type Entry = { id: number; size: number };
 type Disc = { label: string; files: Map<string, Entry>; size: number };
-type Session = { disc: Disc; token: string; item: string; expires: number };
+type Kind = 'torrent' | 'usenet';
+const api = (kind: Kind) =>
+  'https://api.torbox.app/v1/api/' +
+  (kind === 'usenet' ? 'usenet' : 'torrents');
+type Session = {
+  kind: Kind;
+  disc: Disc;
+  token: string;
+  item: string;
+  expires: number;
+};
 const sessions = new Map<string, Session>();
 const trees = new Map<string, { expires: number; value: Promise<Disc[]> }>();
 const lifetime = 6 * 3600_000;
@@ -78,9 +88,9 @@ export function discTrees(data: unknown): Disc[] {
   return result;
 }
 
-async function inventory(token: string, item: string) {
+async function inventory(token: string, item: string, kind: Kind) {
   const response = await fetch(
-    'https://api.torbox.app/v1/api/torrents/mylist?id=' + item + '&files=true',
+    api(kind) + '/mylist?id=' + item + '&files=true',
     {
       headers: { Authorization: 'Bearer ' + token },
       redirect: 'error',
@@ -106,12 +116,13 @@ export async function bdmvStreams(
   base: string,
   credential: string,
   item: string,
-  title: string
+  title: string,
+  kind: Kind = 'torrent'
 ): Promise<Stream[]> {
   if (!/^\d+$/.test(item)) return [];
   const token = parseTorboxCredential(credential).token;
   const owner = createHash('sha256')
-    .update(JSON.stringify([token, item]))
+    .update(JSON.stringify([token, kind, item]))
     .digest('hex');
   const now = Date.now();
   for (const [key, s] of sessions) if (s.expires <= now) sessions.delete(key);
@@ -120,18 +131,22 @@ export async function bdmvStreams(
     if (trees.size >= 64) trees.delete(trees.keys().next().value!);
     trees.set(owner, {
       expires: now + 300000,
-      value: inventory(token, item).catch(() => []),
+      value: inventory(token, item, kind).catch(() => []),
     });
   }
   const discs = await trees.get(owner)!.value;
   return discs.flatMap((disc): Stream[] => {
     let key = [...sessions].find(
-      ([, s]) => s.item === item && s.token === token && s.disc === disc
+      ([, s]) =>
+        s.kind === kind &&
+        s.item === item &&
+        s.token === token &&
+        s.disc === disc
     )?.[0];
     if (!key) {
       if (sessions.size >= 512) return [];
       key = randomBytes(32).toString('hex');
-      sessions.set(key, { disc, item, token, expires: now + lifetime });
+      sessions.set(key, { kind, disc, item, token, expires: now + lifetime });
     }
     const root = base.replace(/\/$/, '') + '/api/v1/debrid/disc/' + key;
     const label = disc.label;
@@ -144,6 +159,7 @@ export async function bdmvStreams(
           label,
         description:
           title + '\nInteractive menus · Compatible disc player required',
+        type: kind,
         url: root + '/BDMV/index.bdmv',
         aioResolver: { id: 'torbox', cached: true },
         behaviorHints: {
@@ -159,32 +175,40 @@ export async function bdmvStreams(
 const links = new Map<string, { expires: number; url: Promise<string> }>();
 export function discLink(session: Session, id: number, renew = false) {
   const key = createHash('sha256')
-    .update(JSON.stringify([session.token, session.item, id]))
+    .update(JSON.stringify([session.token, session.kind, session.item, id]))
     .digest('hex');
   const hit = links.get(key);
   if (!renew && hit && hit.expires > Date.now()) return hit.url;
   const url = (async () => {
     const params = new URLSearchParams({
       token: session.token,
-      torrent_id: session.item,
+      [session.kind + '_id']: session.item,
       file_id: String(id),
       redirect: 'false',
       zip_link: 'false',
     });
-    const res = await fetch(
-      'https://api.torbox.app/v1/api/torrents/requestdl?' + params,
-      { redirect: 'error', signal: AbortSignal.timeout(10000) }
-    );
-    if (!res.ok) throw new Error('Link unavailable');
+    const res = await fetch(api(session.kind) + '/requestdl?' + params, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      console.warn('[disc] link status', res.status);
+      throw new Error('Link unavailable');
+    }
     const target = new URL(((await res.json()) as { data: string }).data);
     if (
       target.protocol !== 'https:' ||
-      !target.hostname.endsWith('.torbox.app') ||
+      !(
+        target.hostname.endsWith('.torbox.app') ||
+        target.hostname.endsWith('.tb-cdn.earth')
+      ) ||
       target.username ||
       target.password ||
       target.port
-    )
+    ) {
+      console.warn('[disc] unrecognized CDN host');
       throw new Error('Unexpected CDN');
+    }
     return target.href;
   })();
   if (links.size >= 512) links.delete(links.keys().next().value!);

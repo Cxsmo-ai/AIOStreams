@@ -40,10 +40,16 @@ function preferredSourceTier(stream: ParsedStream): number {
     isTorrentClaw &&
     (Boolean(stream.nzbUrl) ||
       stream.type === 'usenet' ||
-      /usenet|nzb/i.test([addonName, addonIdentifier, stream.indexer].join(' ')) ||
+      /usenet|nzb/i.test(
+        [addonName, addonIdentifier, stream.indexer].join(' ')
+      ) ||
       presetType === 'deepbrid-usenet');
 
-  if (/harbrr/i.test([addonName, addonIdentifier, presetType, stream.indexer].join(' '))) {
+  if (
+    /harbrr/i.test(
+      [addonName, addonIdentifier, presetType, stream.indexer].join(' ')
+    )
+  ) {
     return 0;
   }
   if (isTorrentClaw && !isTorrentClawUsenet) return 1;
@@ -72,7 +78,18 @@ export function orderPreferredSources(streams: ParsedStream[]): ParsedStream[] {
       ordered.push(...(buckets.get(`${cacheTier}:${sourceTier}`) ?? []));
     }
   }
-  return ordered;
+  // Keep each native Library disc ahead of ordinary streams in its cache tier.
+  return ordered.sort(
+    (a, b) =>
+      Number(a.service?.cached === false) -
+        Number(b.service?.cached === false) ||
+      Number(b.extra?.bdmvDisc === true) - Number(a.extra?.bdmvDisc === true) ||
+      (a.extra?.bdmvDisc === true
+        ? (a.originalName ?? '').localeCompare(b.originalName ?? '', 'en', {
+            numeric: true,
+          })
+        : 0)
+  );
 }
 
 /**

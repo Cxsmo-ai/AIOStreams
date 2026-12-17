@@ -121,6 +121,12 @@ router.use('/:key', async (req, res) => {
       (response.headers.has('content-length') &&
         Number(response.headers.get('content-length')) !== length)
     ) {
+      console.warn(
+        '[disc] upstream response',
+        response.status,
+        Number(response.headers.get('content-length')),
+        length
+      );
       await response.body?.cancel();
       return res.sendStatus(502);
     }
@@ -129,7 +135,11 @@ router.use('/:key', async (req, res) => {
       Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
       res
     );
-  } catch {
+  } catch (err) {
+    console.warn(
+      '[disc] read failed',
+      err instanceof Error ? err.name : 'unknown'
+    );
     if (!res.headersSent) res.sendStatus(502);
     else res.destroy();
   }

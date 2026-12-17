@@ -249,14 +249,14 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
     const meta = buildMeta(id, item, service, narrowedItemType);
     if (
       service.id === 'torbox' &&
-      itemType === 'torrent' &&
       item.files?.some((f) => /\.(?:m2ts|bdmv|bdjo|mpls)$/i.test(f.name ?? ''))
     ) {
       const discs = await bdmvStreams(
         appConfig.bootstrap.baseUrl,
         service.credential,
         itemId,
-        item.name ?? 'Blu-ray'
+        item.name ?? 'Blu-ray',
+        narrowedItemType
       );
       if (discs.length) {
         meta.videos = [
@@ -351,14 +351,14 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
 
     if (
       service.id === 'torbox' &&
-      itemType === 'torrent' &&
       (fileIdentifier === 'default' || /^disc-\d+$/.test(fileIdentifier))
     ) {
       const discs = await bdmvStreams(
         appConfig.bootstrap.baseUrl,
         service.credential,
         itemId,
-        item.name ?? 'Blu-ray'
+        item.name ?? 'Blu-ray',
+        narrowedItemType
       );
       if (fileIdentifier !== 'default') {
         const disc = discs[Number(fileIdentifier.slice(5))];
@@ -616,14 +616,25 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
       parsedId,
       this.clientIp
     );
+    await this.collectDiscs(services, matches);
+    return matches;
+  }
+
+  private async collectDiscs(
+    services: LibraryService[],
+    matches: (Torrent | NZB)[]
+  ) {
     const tb = services.find((s) => s.id === 'torbox');
     if (tb) {
       for (const match of matches) {
         if (match.indexer !== 'torbox' || !match.serviceItemId || !match.title)
           continue;
         if (
-          !match.files?.some((f) =>
-            /\.(?:bdmv|m2ts|bdjo|mpls)$/i.test(f.name ?? '')
+          !(
+            match.type === 'torrent' &&
+            match.files?.some((f) =>
+              /\.(?:bdmv|m2ts|bdjo|mpls)$/i.test(f.name ?? '')
+            )
           ) &&
           (!/\b(?:bdmv|blu[ ._-]?ray|bd50|bd66|bd100)\b/i.test(match.title) ||
             /\b(?:x26[45]|remux|mkv|mp4|iso)\b/i.test(match.title))
@@ -634,12 +645,12 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
             appConfig.bootstrap.baseUrl,
             tb.credential,
             match.serviceItemId,
-            match.title
+            match.title,
+            match.type
           ))
         );
       }
     }
-    return matches;
   }
 
   protected async _searchNzbs(parsedId: ParsedId): Promise<NZB[]> {
@@ -647,6 +658,13 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
     if (services.length === 0) return [];
     const metadata = await this.getSearchMetadata();
     if (!metadata.primaryTitle) return [];
-    return searchNzbs(services, metadata, parsedId, this.clientIp);
+    const matches = await searchNzbs(
+      services,
+      metadata,
+      parsedId,
+      this.clientIp
+    );
+    await this.collectDiscs(services, matches);
+    return matches;
   }
 }
