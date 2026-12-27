@@ -137,3 +137,24 @@ test('a finished result is replayed, but never a failed one or when fresh is ask
   registry.acquire('b', broken).release();
   assert.equal(runs, 4);
 });
+
+test('a row keeps its key when another copy of the same file wins', () => {
+  const job = new ProgressiveJob();
+  const reader = new DeltaReader();
+  const view = client();
+  job.setEntries([{ ...entry('torrentA', 'one'), aliases: ['file'] }]);
+  view.apply(reader.frames(job));
+  job.setEntries([{ ...entry('debridB', 'two'), aliases: ['file'] }]);
+  view.apply(reader.frames(job));
+  assert.deepEqual(view.events.at(-1).remove, []);
+  assert.equal(view.events.at(-1).upsert[0].k, 'torrentA');
+  assert.deepEqual(view.view(), ['two']);
+  // Both copies listed: the alias must not take the row from the first.
+  job.setEntries([
+    { ...entry('other', 'three'), aliases: ['file'] },
+    { ...entry('debridB', 'two'), aliases: ['file'] },
+  ]);
+  view.apply(reader.frames(job));
+  assert.deepEqual(view.view(), ['three', 'two']);
+  assert.equal(job.entries[1].key, 'torrentA');
+});

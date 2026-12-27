@@ -7,6 +7,8 @@
 export interface DeltaEntry {
   key: string;
   json: string;
+  /** Weaker identities that may carry a previous row's key over. */
+  aliases?: string[];
 }
 
 export interface DeltaSource {
@@ -24,20 +26,48 @@ export interface DeltaOutcome {
   elapsedMs: number;
 }
 
-/** Make keys unique, keeping the first occurrence's key stable. */
-export function uniqueEntries<T extends DeltaEntry>(entries: T[]): T[] {
-  const seen = new Map<string, number>();
-  return entries.map((entry) => {
-    const count = (seen.get(entry.key) ?? 0) + 1;
-    seen.set(entry.key, count);
-    return count === 1 ? entry : { ...entry, key: `${entry.key}~${count}` };
-  });
+/**
+ * Give each entry a unique key, reusing the one its row already had. Exact keys
+ * are matched first so an alias can never take a row from its real owner.
+ */
+export class RowKeys {
+  private readonly known = new Map<string, string>();
+
+  assign(entries: DeltaEntry[]): DeltaEntry[] {
+    const claimed = new Set<string>();
+    const keys: (string | undefined)[] = entries.map((entry) => {
+      const key = this.known.get(entry.key);
+      if (key === undefined || claimed.has(key)) return undefined;
+      claimed.add(key);
+      return key;
+    });
+    return entries.map((entry, index) => {
+      let key = keys[index];
+      for (const alias of entry.aliases ?? []) {
+        if (key !== undefined) break;
+        const match = this.known.get(alias);
+        if (match !== undefined && !claimed.has(match)) key = match;
+      }
+      if (key === undefined) {
+        key = entry.key;
+        for (let n = 2; claimed.has(key); n++) key = `${entry.key}~${n}`;
+      }
+      claimed.add(key);
+      // The first claim of a shared identity stays with it.
+      if (!claimed.has(this.known.get(entry.key) ?? '') || key === entry.key) {
+        this.known.set(entry.key, key);
+      }
+      for (const alias of entry.aliases ?? []) this.known.set(alias, key);
+      return { ...entry, key };
+    });
+  }
 }
 
 export class ProgressiveJob {
   private readonly startedAt = Date.now();
   private readonly listeners = new Set<() => void>();
   private readonly failedSources = new Set<string>();
+  private readonly rowKeys = new RowKeys();
   version = 0;
   entries: DeltaEntry[] = [];
   sources: DeltaSource[] = [];
@@ -50,7 +80,7 @@ export class ProgressiveJob {
 
   setEntries(entries: DeltaEntry[]): void {
     if (this.outcome) return;
-    this.entries = uniqueEntries(entries);
+    this.entries = this.rowKeys.assign(entries);
     this.changed();
   }
 
@@ -65,7 +95,7 @@ export class ProgressiveJob {
 
   complete(entries: DeltaEntry[]): void {
     if (this.outcome) return;
-    this.entries = uniqueEntries(entries);
+    this.entries = this.rowKeys.assign(entries);
     this.outcome = {
       state: this.failedSources.size ? 'partial' : 'ok',
       failed: [...this.failedSources],

@@ -33,6 +33,21 @@ export function progressiveStreamKey(stream: ParsedStream): string {
   );
 }
 
+/**
+ * Weaker identities, strongest first. As more results arrive, deduplication can
+ * replace a row with the same file from another addon or debrid service; these
+ * let it keep the row's key.
+ */
+export function progressiveStreamAliases(stream: ParsedStream): string[] {
+  const filename = stream.filename?.toLowerCase();
+  if (!filename) return [];
+  return [
+    ...(stream.size ? [`${filename}\u0000${stream.size}`] : []),
+    // Addons report slightly different sizes for one file.
+    filename,
+  ].map((value) => shortHash(value));
+}
+
 export function shortHash(value: string): string {
   return createHash('sha256').update(value).digest('base64url').slice(0, 14);
 }

@@ -5,6 +5,7 @@ import {
   AIOStreamResponse,
   config as appConfig,
   createLogger,
+  progressiveStreamAliases,
   progressiveStreamKey,
   shortHash,
   StremioTransformer,
@@ -145,6 +146,7 @@ function toEntries(
       key: source
         ? progressiveStreamKey(source)
         : shortHash(`${stream.name}\u0000${stream.description}`),
+      aliases: source && progressiveStreamAliases(source),
       json: JSON.stringify(stream),
     };
   });

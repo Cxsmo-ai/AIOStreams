@@ -34,7 +34,11 @@ import {
 } from './resources.js';
 import type { StreamProgressCallback } from './resources.js';
 
-export { progressiveStreamKey, shortHash } from './progressiveKey.js';
+export {
+  progressiveStreamAliases,
+  progressiveStreamKey,
+  shortHash,
+} from './progressiveKey.js';
 export type { ProgressiveSource } from '../streams/fetcher.js';
 export type { StreamProgressCallback } from './resources.js';
 
