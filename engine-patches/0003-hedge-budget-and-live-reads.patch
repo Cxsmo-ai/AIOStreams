@@ -1,5 +1,5 @@
 diff --git a/crates/usenet-engine/examples/bench_live.rs b/crates/usenet-engine/examples/bench_live.rs
-index 56bcb1e..c1e8b41 100644
+index 56bcb1e7980b8170dcf7eea93e12956d123cc505..c1e8b410820110b693e0f6c0ff1163ad481ccab3 100644
 --- a/crates/usenet-engine/examples/bench_live.rs
 +++ b/crates/usenet-engine/examples/bench_live.rs
 @@ -229,6 +229,7 @@ fn main() {
@@ -19,7 +19,7 @@ index 56bcb1e..c1e8b41 100644
          }
      }
 diff --git a/crates/usenet/src/fetch/mod.rs b/crates/usenet/src/fetch/mod.rs
-index be36863..23c4228 100644
+index be368630e71ce7dc907bd311f05846cab3587b25..23c4228c81fe107b5a54d1dafe81b2234cbd0bfd 100644
 --- a/crates/usenet/src/fetch/mod.rs
 +++ b/crates/usenet/src/fetch/mod.rs
 @@ -302,9 +302,13 @@ impl HedgeBudget {
@@ -97,10 +97,10 @@ index be36863..23c4228 100644
 +    }
 +}
 diff --git a/crates/usenet/src/fetch/wire.rs b/crates/usenet/src/fetch/wire.rs
-index 49b1f02..af785ec 100644
+index 1168e2ba23b69eedfc39e889e4b1e8802c511e74..58bc417b3ecdae48fc84010de143896b8fc10fbf 100644
 --- a/crates/usenet/src/fetch/wire.rs
 +++ b/crates/usenet/src/fetch/wire.rs
-@@ -563,6 +563,9 @@ impl Session {
+@@ -569,6 +569,9 @@ impl Session {
          });
          let trim = (!self.trimmed).then(|| self.last_asked + self.options.idle_trim);
          let hedges = self.hurried.iter().filter_map(|id| {

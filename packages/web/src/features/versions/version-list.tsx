@@ -1,7 +1,7 @@
 import { plural, t } from '@lingui/core/macro';
 import { Trans } from '@lingui/react/macro';
 import React from 'react';
-import { toast } from 'sonner';
+import { toast } from '@/lib/toast';
 import {
   BiBarChartAlt2,
   BiCopy,
@@ -23,8 +23,8 @@ import { TextInput } from '@aiostreams/ui/text-input';
 import { Tooltip } from '@aiostreams/ui/tooltip';
 import { copyToClipboard } from '@aiostreams/ui/utils/clipboard';
 import { useQueryClient } from '@tanstack/react-query';
+import { tvLayout } from '@/lib/device';
 import { useSession } from '@/lib/jellyfin/session';
-import { useItem } from '@/lib/jellyfin/queries';
 import { useFeature } from '@/lib/jellyfin/server-info';
 import {
   usePlaybackInfo,
@@ -46,24 +46,18 @@ import {
 } from '@/lib/playback/sources';
 import { usePlay } from '@/features/player/use-play';
 import { currentHost } from '@/lib/hosts';
-import { chosenPlayer } from '@/lib/playback/player-choice';
-import { focusOn, keyboardFocus, tab, tabList } from '@/lib/input';
-import { useRestoreFocus } from '@/lib/input';
-import { clock, itemTitle, itemSubtitle, ticksToMs } from '@/lib/format';
+import { focusOn, keyboardFocus, tab } from '@/lib/input';
+import { clock } from '@/lib/format';
 import { cn } from '@aiostreams/ui/core/styling';
-import { Drawer } from '@aiostreams/ui/drawer';
-import { Modal } from '@aiostreams/ui/modal';
 import { backdropUrl, landscapeUrl } from '@/lib/artwork/urls';
-import { itemPath, navigate, to } from '@/lib/paths';
-import { party } from '@/lib/party/party';
-import { lastVersions } from '@/lib/playback/sources';
-import { downloadsHost, useFindDownloaded } from '@/lib/downloads';
-import { ExternalPrompt } from './external-prompt';
+import { openLink } from '@/lib/links';
+import { itemPath, navigate } from '@/lib/paths';
 import { settings, useSetting } from '@/lib/settings';
 import type { BaseItemDto, SourceInfo } from '@/lib/jellyfin/types';
 import { compileQuery, versionText } from '@/lib/versions';
 import { matchBadges } from '@/lib/badges';
 import { CachedImage } from '@/components/cached-image';
+import { PillRow } from '@/components/pill-row';
 import { BadgeChip, useBadges } from './version-badges';
 import { useQuickFilters } from './quick-filters';
 
@@ -77,247 +71,6 @@ export interface Request {
   download?: { items: BaseItemDto[]; replace?: Download };
   /** The playlist a pick plays on through. */
   playlist?: string;
-}
-
-interface PickerValue {
-  /** Lists the item's versions; nothing is resolved until this is called. */
-  open(item: BaseItemDto, opts?: { startMs?: number; playing?: string }): void;
-  /**
-   * What Play does (see `useStraightPlay`); a hold does the other. A `version`
-   * plays straight, in place of the one remembered.
-   */
-  play(
-    item: BaseItemDto,
-    opts?: {
-      startMs?: number;
-      held?: boolean;
-      version?: string;
-      replace?: boolean;
-    }
-  ): void;
-  /**
-   * Downloads the items, the first one's pick deciding the rest, or with
-   * `replace` gives that download another version.
-   */
-  download(items: BaseItemDto[], opts?: { replace?: Download }): void;
-}
-
-const PickerContext = React.createContext<PickerValue | null>(null);
-
-const rememberedVersion = (item: BaseItemDto, startMs: number) =>
-  startMs > 0 ? lastVersions.get(item.Id!) : undefined;
-
-export function useStraightPlay(): (
-  item: BaseItemDto,
-  startMs: number
-) => boolean {
-  const [autoPlay] = useSetting(settings.playback.autoPlayFirst);
-  return React.useCallback(
-    (item, startMs) => autoPlay || !!rememberedVersion(item, startMs),
-    [autoPlay]
-  );
-}
-
-/** Opens the picker once, then drops `pick` from the address. */
-export function PickOnArrival({ itemId }: { itemId: string }) {
-  const item = useItem(itemId);
-  const picker = useVersionPicker();
-  const opened = React.useRef(false);
-  React.useEffect(() => {
-    if (!item.data || opened.current) return;
-    opened.current = true;
-    picker.open(item.data, {
-      startMs: ticksToMs(item.data.UserData?.PlaybackPositionTicks),
-    });
-    navigate(itemPath(item.data), { replace: true });
-  }, [item.data, picker]);
-  return null;
-}
-
-export function useVersionPicker(): PickerValue {
-  const value = React.useContext(PickerContext);
-  if (!value) throw new Error('useVersionPicker needs a VersionPickerProvider');
-  return value;
-}
-
-export function VersionPickerProvider({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const [request, setRequest] = React.useState<Request | null>(null);
-  const [external, setExternal] = React.useState<BaseItemDto | null>(null);
-  const straight = useStraightPlay();
-  const queryClient = useQueryClient();
-  const infoOptions = usePlaybackInfoOptions();
-  const playVersion = usePlay();
-  const addDownloads = useAddDownloads();
-  const downloaded = useFindDownloaded();
-  const [autoPick] = useSetting(settings.playback.autoPlayFirst);
-  const latest = React.useRef({
-    straight,
-    queryClient,
-    infoOptions,
-    playVersion,
-    addDownloads,
-    downloaded,
-    autoPick,
-  });
-  latest.current = {
-    straight,
-    queryClient,
-    infoOptions,
-    playVersion,
-    addDownloads,
-    downloaded,
-    autoPick,
-  };
-
-  const value = React.useMemo<PickerValue>(() => {
-    // The version last played when resuming, else the first; the list when none plays.
-    const playStraight = async (
-      item: BaseItemDto,
-      startMs: number,
-      opts: { version?: string; replace?: boolean } = {}
-    ) => {
-      const { queryClient, infoOptions, playVersion } = latest.current;
-      const { replace } = opts;
-      const last = opts.version
-        ? { id: opts.version }
-        : rememberedVersion(item, startMs);
-      // The player page finds the version itself, and lists them if it is gone.
-      if (
-        !currentHost().play &&
-        chosenPlayer().kind !== 'link' &&
-        party.state()?.status !== 'live'
-      ) {
-        navigate(to.play(item.Id!, last?.id ?? '', startMs), { replace });
-        return;
-      }
-      const notice = toast.loading(t`Finding a version…`);
-      try {
-        const info = await queryClient.fetchQuery(infoOptions(item.Id!));
-        const sources = playableSources(info);
-        const source = sources.find((s) => s.Id === last?.id) ?? sources[0];
-        if (!source) setRequest({ item, startMs, replace });
-        else
-          await playVersion(item, {
-            source,
-            startMs,
-            replace,
-            onExternal: () => setExternal(item),
-          });
-      } catch {
-        setRequest({ item, startMs, replace });
-      } finally {
-        setTimeout(() => toast.dismiss(notice));
-      }
-    };
-    return {
-      open: (item, opts) =>
-        setRequest({
-          item,
-          startMs: opts?.startMs ?? 0,
-          playing: opts?.playing,
-        }),
-      play: (item, opts) => {
-        const startMs = opts?.startMs ?? 0;
-        const version = opts?.version;
-        const replace = opts?.replace;
-        // Holding still lists the versions.
-        const local = !opts?.held && latest.current.downloaded(item);
-        if (
-          local &&
-          chosenPlayer().kind !== 'link' &&
-          (!version || version === local.source!.Id)
-        ) {
-          navigate(to.play(item.Id!, local.source!.Id!, startMs), { replace });
-          return;
-        }
-        if (version || latest.current.straight(item, startMs) !== !!opts?.held)
-          void playStraight(item, startMs, { version, replace });
-        else setRequest({ item, startMs, replace });
-      },
-      download: (items, opts) => {
-        if (!items.length || !downloadsHost()) return;
-        // As Play does, the setting skips the list and takes the first version.
-        if (latest.current.autoPick && !opts?.replace)
-          void latest.current.addDownloads(items);
-        else
-          setRequest({
-            item: items[0],
-            startMs: 0,
-            download: { items, replace: opts?.replace },
-          });
-      },
-    };
-  }, []);
-  const item = request?.item;
-  const open = !!request;
-  // A sheet over the player, or where a short screen leaves a dialog no room.
-  const short = useMediaQuery('(max-height: 500px)');
-  const touch = useMediaQuery('(pointer: coarse)') && !currentHost().tv;
-  // Kept while it closes, so it leaves the way it came.
-  const [sheet, setSheet] = React.useState(false);
-  const wantSheet = !!request?.playing || short;
-  if (request && sheet !== wantSheet) setSheet(wantSheet);
-  const restoreFocus = useRestoreFocus(open);
-  const versions = request && (
-    <Versions
-      key={request.item.Id}
-      request={request}
-      compact={sheet}
-      onDone={() => setRequest(null)}
-      onExternal={() => {
-        setExternal(request.item);
-        setRequest(null);
-      }}
-    />
-  );
-  return (
-    <PickerContext.Provider value={value}>
-      {children}
-      {sheet ? (
-        <Drawer
-          data-ui="dialog"
-          data-name="versions"
-          open={open}
-          onOpenChange={(open) => !open && setRequest(null)}
-          onOpenAutoFocus={touch ? focusSelf : undefined}
-          onCloseAutoFocus={restoreFocus}
-          title={item ? itemTitle(item) : t`Versions`}
-          headerClass="sr-only"
-          side="right"
-          size="md"
-          contentClass="flex flex-col gap-0 overflow-hidden p-0"
-          closeClass="end-2 top-[calc(0.75rem+env(safe-area-inset-top))]"
-        >
-          {versions}
-        </Drawer>
-      ) : (
-        <Modal
-          data-ui="dialog"
-          data-name="versions"
-          open={open}
-          onOpenChange={(open) => !open && setRequest(null)}
-          onOpenAutoFocus={touch ? focusSelf : undefined}
-          onCloseAutoFocus={restoreFocus}
-          title={item ? itemTitle(item) : undefined}
-          description={
-            item?.Type === 'Episode'
-              ? itemSubtitle(item)
-              : item?.ProductionYear || undefined
-          }
-          contentClass="flex w-full max-w-4xl flex-col gap-0 overflow-hidden p-0 max-md:h-[100dvh] max-md:rounded-none max-md:border-0 md:max-h-[85vh]"
-          headerClass="relative z-[1] px-4 pb-3 pe-14 pt-5 text-start max-md:pt-[calc(1.25rem+env(safe-area-inset-top))] sm:px-5 sm:pe-14"
-          closeClass="z-[2] max-md:top-[calc(1rem+env(safe-area-inset-top))]"
-        >
-          {versions}
-        </Modal>
-      )}
-      <ExternalPrompt item={external} onClose={() => setExternal(null)} />
-    </PickerContext.Provider>
-  );
 }
 
 const FILTER_FROM = 8;
@@ -507,7 +260,7 @@ export function Versions({
     '(max-height: 500px) and (pointer: coarse)'
   );
   const filtering =
-    sources.length >= FILTER_FROM && !currentHost().tv && !phoneLandscape;
+    sources.length >= FILTER_FROM && !tvLayout() && !phoneLandscape;
   const loadError = info.error?.message ?? '';
   const searchAgain = canRefresh && (
     <Tooltip
@@ -540,18 +293,17 @@ export function Versions({
     </p>
   );
   const quickRow = !!quick.length && !!sources.length && (
-    <div
+    <PillRow
       data-ui="versions-quick"
       data-nav-group
-      {...tabList}
       aria-label={t`Quick filters`}
-      className="-m-1 flex gap-1.5 overflow-x-auto p-1 [scrollbar-width:none]"
+      selected={chosen ? quick.indexOf(chosen) + 1 : 0}
     >
       <Button
         data-ui="versions-quick-filter"
         size="sm"
         intent={chosen ? 'gray-subtle' : 'white'}
-        className="flex-none rounded-full"
+        className="rounded-full"
         {...tab(!chosen, () => setQuickName(null), 0)}
         onClick={() => setQuickName(null)}
       >
@@ -563,7 +315,7 @@ export function Versions({
           data-ui="versions-quick-filter"
           size="sm"
           intent={chosen === q ? 'white' : 'gray-subtle'}
-          className="flex-none rounded-full"
+          className="rounded-full"
           {...tab(chosen === q, () => setQuickName(q.name), 0)}
           data-count={q.count}
           data-empty={!q.count || undefined}
@@ -574,7 +326,7 @@ export function Versions({
           <span className="ms-1.5 opacity-60">{q.count}</span>
         </Button>
       ))}
-    </div>
+    </PillRow>
   );
   const resumeAt = clock(request.startMs);
   // A version switched to while playing carries on where it was.
@@ -949,45 +701,54 @@ function Notice({ notice }: { notice: SourceInfo }) {
       data-ui="version-notice"
       data-type={type}
       className={cn(
-        'flex items-start gap-3 rounded-xl border p-3',
+        'flex items-start rounded-xl border',
         error
           ? 'border-red-500/20 bg-red-950/20'
           : 'border-dashed border-white/10'
       )}
     >
-      <span
-        className={cn(
-          'mt-0.5 flex-none text-lg',
-          error ? 'text-red-300' : 'text-[--muted]'
-        )}
+      <div
+        tabIndex={0}
+        data-ui="version-notice-text"
+        data-focus="own"
+        className="flex min-w-0 flex-1 items-start gap-3 rounded-xl p-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[--ring]"
       >
-        {NOTICE_ICONS[type] ?? <BiInfoCircle />}
-      </span>
-      <div className="min-w-0 flex-1 select-text space-y-1 whitespace-pre-line text-sm [overflow-wrap:anywhere]">
-        {name.trim() && (
-          <p className={cn('font-medium', error && 'text-red-300')}>
-            {name.trim()}
-          </p>
-        )}
-        {description.trim() && (
-          <p className="text-[--muted]">{description.trim()}</p>
-        )}
+        <span
+          className={cn(
+            'mt-0.5 flex-none text-lg',
+            error ? 'text-red-300' : 'text-[--muted]'
+          )}
+        >
+          {NOTICE_ICONS[type] ?? <BiInfoCircle />}
+        </span>
+        <div className="min-w-0 flex-1 select-text space-y-1 whitespace-pre-line text-sm [overflow-wrap:anywhere]">
+          {name.trim() && (
+            <p className={cn('font-medium', error && 'text-red-300')}>
+              {name.trim()}
+            </p>
+          )}
+          {description.trim() && (
+            <p className="text-[--muted]">{description.trim()}</p>
+          )}
+        </div>
       </div>
       {externalUrl && (
-        <Tooltip
-          trigger={
-            <IconButton
-              size="sm"
-              intent="gray-basic"
-              className="flex-none rounded-full"
-              icon={<BiLinkExternal />}
-              aria-label={t`Open link`}
-              onClick={() => window.open(externalUrl, '_blank', 'noopener')}
-            />
-          }
-        >
-          <Trans>Open link</Trans>
-        </Tooltip>
+        <div className="flex-none p-2">
+          <Tooltip
+            trigger={
+              <IconButton
+                size="sm"
+                intent="gray-basic"
+                className="rounded-full"
+                icon={<BiLinkExternal />}
+                aria-label={t`Open link`}
+                onClick={() => openLink(externalUrl)}
+              />
+            }
+          >
+            <Trans>Open link</Trans>
+          </Tooltip>
+        </div>
       )}
     </div>
   );

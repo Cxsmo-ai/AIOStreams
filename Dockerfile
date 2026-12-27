@@ -1,16 +1,16 @@
 # `source` builds the engine from its tag instead of taking its release.
 ARG ENGINE_FROM=patched
-ARG ENGINE_VERSION=v1.2.8
-ARG ENGINE_PATCH_BASE_COMMIT=59f71df3a9fe27b62441e5a06c0822b7b5cb70d2
-ARG ENGINE_PATCH_BASE_TREE=c914dc50975e55cfa47be64c48a12ccd9371f9c6
-ARG ENGINE_PATCH_OPTIMIZATION_COMMIT=712a0fb5951c5d5449edc259a8d6c16b2e6b0718
-ARG ENGINE_PATCH_OPTIMIZATION_TREE=cfad6580efe28a6c170a2fe089e240cb84507b9b
-ARG ENGINE_PATCH_INTERMEDIATE_TREE=8fcd7e328f181c29f06dcc5f358114d204fb35ac
-ARG ENGINE_PATCH_FINAL_COMMIT=5b95a3ef6bec44b02ef94293dcbef5388fb66e78
-ARG ENGINE_PATCH_FINAL_TREE=9f3bed14229da7a44d36b4f83b62f50dc9554dd5
-ARG ENGINE_PATCH_1_SHA256=e4b57566620ff691a9ecbd2a641ea9c28f6abb99806d5a83dcd407f34f16378c
+ARG ENGINE_VERSION=v1.2.12
+ARG ENGINE_PATCH_BASE_COMMIT=b0dbbcfd042c028ff6d059e88fd93d0676f1527c
+ARG ENGINE_PATCH_BASE_TREE=1b1fc2d5b4478c81fb550bf1ca063a0fa70ae20b
+ARG ENGINE_PATCH_OPTIMIZATION_COMMIT=40949698b3e97644a61c01196e697802b5303778
+ARG ENGINE_PATCH_OPTIMIZATION_TREE=78d3e46b31b4e0cd3ec1df74163b233c65c35fda
+ARG ENGINE_PATCH_INTERMEDIATE_TREE=129f23026eb8a9cc901b819acabfab1da6eb5fa4
+ARG ENGINE_PATCH_FINAL_COMMIT=4066184a882be237ae96af9035fa30705ee9c32c
+ARG ENGINE_PATCH_FINAL_TREE=bb082c7f026aa6f341145335c2a630e92ff9b761
+ARG ENGINE_PATCH_1_SHA256=90b7aac286eb07a634d238918b77a77ee7f9b99a1ff7de5b02c77a4f932649e2
 ARG ENGINE_PATCH_2_SHA256=66ca86166310f9be05adf1aa518304ba766b57147db83c4166034cb6b6cf9792
-ARG ENGINE_PATCH_3_SHA256=5e392a9e22d25d7b63a5c90e95fb46c36fed29308422bbb4b81556a438dae217
+ARG ENGINE_PATCH_3_SHA256=c5f6c233e8aed97873699736147d4ebad0d6b7136ab8bee3e032441f481a787f
 ARG ENGINE_BUILDER_IMAGE=docker.io/library/rust:1.99-slim-trixie
 ARG ENGINE_BUILD_PROFILE=standard
 
@@ -122,7 +122,7 @@ COPY --from=builder /build/packages/server/node_modules ./packages/server/node_m
 FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26-alpine AS impersonate
 ARG TARGETOS
 ARG TARGETARCH
-ARG IMPERSONATE_VERSION=v0.1.2
+ARG IMPERSONATE_VERSION=v0.1.3
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
   go install -trimpath -ldflags="-s -w" github.com/AIOStreams/impersonate/cmd/impersonate@${IMPERSONATE_VERSION} \
   && cp "$(find /go/bin -name impersonate -type f | head -n 1)" /impersonate
@@ -217,7 +217,7 @@ RUN case "$TARGETARCH" in \
     arm64) target=aarch64-unknown-linux-gnu; packages="gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross" ;; \
     *) echo "unsupported architecture $TARGETARCH" && exit 1 ;; \
   esac \
-  && test "$ENGINE_VERSION" = "v1.2.8" \
+  && test "$ENGINE_VERSION" = "v1.2.12" \
   && apt-get update \
   && apt-get install -y --no-install-recommends git $packages \
   && rm -rf /var/lib/apt/lists/* \
@@ -227,7 +227,7 @@ RUN case "$TARGETARCH" in \
   && test "$(git -C /src/engine rev-parse HEAD)" = "$ENGINE_PATCH_BASE_COMMIT" \
   && test "$(git -C /src/engine rev-parse 'HEAD^{tree}')" = "$ENGINE_PATCH_BASE_TREE"
 WORKDIR /src/engine
-COPY engine-patches/0001-v1.2.8-to-712a0fb.patch /tmp/0001-engine.patch
+COPY engine-patches/0001-v1.2.12-optimizations.patch /tmp/0001-engine.patch
 COPY engine-patches/0002-benchmark-complete-seek.patch /tmp/0002-benchmark.patch
 COPY engine-patches/0003-hedge-budget-and-live-reads.patch /tmp/0003-hardening.patch
 RUN case "$TARGETARCH" in \
@@ -270,14 +270,14 @@ RUN case "$TARGETARCH" in \
   && test "$(git -C /src/engine write-tree)" = "$ENGINE_PATCH_FINAL_TREE" \
   && git -C /src/engine diff --quiet \
   && test "$(sha256sum /src/engine/Cargo.lock | cut -d' ' -f1)" = \
-    "1c7e1fa20af5bc77b9a0a4c07b571f2740567323947b84c1c6819306e2962caa" \
+    "f383db13810eb2143b3938351ba0fd8e76d3f3b5a4aa017bdf548cc4a522c2b5" \
   && cargo build --locked --release --target "$target" \
     --package engine --bin aiostreams-engine \
   && mkdir -p /out/bin /out/share \
   && install -m 0755 "target/$target/release/aiostreams-engine" \
     /out/bin/aiostreams-engine \
   && binary_sha="$(sha256sum /out/bin/aiostreams-engine | cut -d' ' -f1)" \
-  && printf '{"engine_version":"1.2.8","source":"AIOStreams optimized engine patches","base_commit":"%s","base_tree":"%s","optimization_commit":"%s","optimization_tree":"%s","hardening_commit":"%s","final_tree":"%s","patch_sha256":["%s","%s","%s"],"cargo_lock_sha256":"1c7e1fa20af5bc77b9a0a4c07b571f2740567323947b84c1c6819306e2962caa","target":"%s","target_cpu":"%s","build_profile":"%s","rustflags":"%s","builder_image":"%s","release_lto":"%s","release_codegen_units":"%s","release_debug":"%s","release_strip":"%s","rustc":"%s","cargo":"%s","binary_sha256":"%s"}\n' \
+  && printf '{"engine_version":"1.2.12","source":"AIOStreams optimized engine patches","base_commit":"%s","base_tree":"%s","optimization_commit":"%s","optimization_tree":"%s","hardening_commit":"%s","final_tree":"%s","patch_sha256":["%s","%s","%s"],"cargo_lock_sha256":"f383db13810eb2143b3938351ba0fd8e76d3f3b5a4aa017bdf548cc4a522c2b5","target":"%s","target_cpu":"%s","build_profile":"%s","rustflags":"%s","builder_image":"%s","release_lto":"%s","release_codegen_units":"%s","release_debug":"%s","release_strip":"%s","rustc":"%s","cargo":"%s","binary_sha256":"%s"}\n' \
     "$ENGINE_PATCH_BASE_COMMIT" "$ENGINE_PATCH_BASE_TREE" \
     "$ENGINE_PATCH_OPTIMIZATION_COMMIT" "$ENGINE_PATCH_OPTIMIZATION_TREE" \
     "$ENGINE_PATCH_FINAL_COMMIT" "$ENGINE_PATCH_FINAL_TREE" \

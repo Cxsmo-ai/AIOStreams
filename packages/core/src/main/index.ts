@@ -18,12 +18,8 @@ import {
   StreamContext,
 } from '../streams/index.js';
 import type { AIOStreamsContext, AIOStreamsOptions } from './types.js';
-import {
-  applyPresets,
-  assignPublicIps,
-  fetchManifests,
-  buildResources,
-} from './setup.js';
+import { emptySetup, resolveSetup, withPublicIps } from './setup.js';
+import { sharedSetup } from './shared-setup.js';
 import {
   resolvePlaybackSinks,
   type ResolvedPlaybackSink,
@@ -47,6 +43,7 @@ export class AIOStreams {
     const filterer = new Filterer(userData);
     const precomputer = new Precomputer(userData);
     this.ctx = {
+      ...emptySetup(),
       userData,
       options,
       manifestUrl: withVariantSelector(
@@ -55,13 +52,7 @@ export class AIOStreams {
         userData.activeVariants,
         userData.variantSelectorLocation
       ),
-      manifests: {},
-      supportedResources: {},
-      finalResources: [],
-      finalCatalogs: [],
-      finalAddonCatalogs: [],
       isInitialised: false,
-      addons: [],
       proxifier: new Proxifier(userData),
       limiter: new StreamLimiter(userData),
       filterer,
@@ -70,17 +61,18 @@ export class AIOStreams {
       deduplicator: new Deduplicator(userData),
       sorter: new Sorter(userData),
       streamContext: null,
-      addonInitialisationErrors: [],
     };
   }
 
   public async initialise(): Promise<AIOStreams> {
     if (this.ctx.isInitialised) return this;
-    await applyPresets(this.ctx);
-    await assignPublicIps(this.ctx);
-    await fetchManifests(this.ctx);
-    buildResources(this.ctx);
-    this.ctx.isInitialised = true;
+    const { userData, options } = this.ctx;
+    const resolve = () => resolveSetup(userData, options);
+    const setup = options?.setupKey
+      ? await sharedSetup(options.setupKey, resolve)
+      : await resolve();
+    const addons = await withPublicIps(userData, setup.addons);
+    Object.assign(this.ctx, setup, { addons, isInitialised: true });
     return this;
   }
 

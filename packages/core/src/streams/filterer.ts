@@ -7,6 +7,8 @@ import {
   constants,
   compileRegex,
   formRegexFromKeywords,
+  nextTurn,
+  turnSpent,
 } from '../utils/index.js';
 import { LANGUAGES, StreamType } from '../utils/constants.js';
 import {
@@ -32,8 +34,6 @@ import { ReleaseDate } from '../metadata/tmdb.js';
 import { StreamContext, ExtendedMetadata } from './context.js';
 
 const logger = createLogger('filterer');
-
-const FILTER_SLICE_MS = 8;
 
 const releaseDateFormat = new Intl.DateTimeFormat(undefined, {
   year: 'numeric',
@@ -502,12 +502,8 @@ class StreamFilterer {
     }
 
     if (requestedTitleStrings.length) {
-      let reconcileSliceStart = performance.now();
       for (const stream of streams) {
-        if (performance.now() - reconcileSliceStart >= FILTER_SLICE_MS) {
-          await new Promise((resolve) => setImmediate(resolve));
-          reconcileSliceStart = performance.now();
-        }
+        if (turnSpent()) await nextTurn();
         if (!stream.parsedFile?.title) continue;
         const reconciled = reconcileParsedName(
           stream.parsedFile,
@@ -2514,6 +2510,7 @@ class StreamFilterer {
       for (const stream of filterableStreams.concat(
         includedWithoutPassthrough
       )) {
+        if (turnSpent()) await nextTurn();
         regexDecisionsMap.set(stream.id, {
           includedByRegex: includedRegexPatterns
             ? testRegexes(stream, includedRegexPatterns)
@@ -2540,12 +2537,8 @@ class StreamFilterer {
 
     const filterPassStart = Date.now();
     const filteredStreams: ParsedStream[] = [];
-    let filterSliceStart = performance.now();
     for (const stream of filterableStreams) {
-      if (performance.now() - filterSliceStart >= FILTER_SLICE_MS) {
-        await new Promise((resolve) => setImmediate(resolve));
-        filterSliceStart = performance.now();
-      }
+      if (turnSpent()) await nextTurn();
       if (shouldKeepStream(stream)) filteredStreams.push(stream);
     }
     filterPassMs = Date.now() - filterPassStart;
@@ -2634,6 +2627,7 @@ class StreamFilterer {
       const { expression, enabled } =
         typeof item === 'string' ? { expression: item, enabled: true } : item;
       if (!enabled) continue;
+      if (turnSpent()) await nextTurn();
       const selectedStreams = await selector.select(streams, expression);
       if (!suppressStatistics) {
         this.filterStatistics.included.streamExpression.total +=
@@ -2724,6 +2718,7 @@ class StreamFilterer {
         const { expression, enabled } =
           typeof item === 'string' ? { expression: item, enabled: true } : item;
         if (!enabled) continue;
+        if (turnSpent()) await nextTurn();
         try {
           // Always select from the current filteredStreams (not yet modified by this loop)
           const selectedStreams = await selector.select(
@@ -2787,6 +2782,7 @@ class StreamFilterer {
 
       for (const item of requiredStreamExpressions) {
         const { expression } = item;
+        if (turnSpent()) await nextTurn();
         try {
           const selectedStreams = await selector.select(
             streams.filter(

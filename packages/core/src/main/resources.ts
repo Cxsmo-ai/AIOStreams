@@ -54,7 +54,6 @@ import { createDeepbridSubtitleConversionUrl } from '../builtins/deepbrid-usenet
 import { precacheCache } from './caches.js';
 import {
   applyPosterModifications,
-  convertDiscoverDeepLinks,
   isNsfwContent,
   withQualifiedCollection,
 } from './catalog.js';
@@ -1284,7 +1283,7 @@ export async function getMeta(
       'trying addon for meta resource'
     );
     try {
-      const meta = withQualifiedCollection(
+      const fetched = withQualifiedCollection(
         ctx,
         candidate.instanceId,
         await new Wrapper(candidate.addon).getMeta(type, id)
@@ -1293,25 +1292,22 @@ export async function getMeta(
         { addon: candidate.addon.name, instanceId: candidate.instanceId },
         'successfully got meta from addon'
       );
-      if (isNsfwContent(meta as any)) {
-        logger.warn({ id, name: meta.name }, 'meta is NSFW, filtering out');
+      if (isNsfwContent(fetched as any)) {
+        logger.warn({ id, name: fetched.name }, 'meta is NSFW, filtering out');
         return { success: false, data: null, errors: [] };
       }
-      if (!meta.poster && /^tt\d+/i.test(id)) {
-        meta.poster = `https://images.metahub.space/poster/medium/${id}/img.jpg`;
+      if (/^tt\d+/i.test(id)) {
+        fetched.poster ||= `https://images.metahub.space/poster/medium/${id}/img.jpg`;
+        fetched.background ||= `https://images.metahub.space/background/medium/${id}/img.jpg`;
+        fetched.logo ||= `https://images.metahub.space/logo/medium/${id}/img.png`;
       }
-      if (!meta.background && /^tt\d+/i.test(id)) {
-        meta.background = `https://images.metahub.space/background/medium/${id}/img.jpg`;
-      }
-      if (!meta.logo && /^tt\d+/i.test(id)) {
-        meta.logo = `https://images.metahub.space/logo/medium/${id}/img.png`;
-      }
-      // Poster services know titles, not people.
-      if (ctx.userData.usePosterServiceForMeta && type !== 'person') {
-        await applyPosterModifications(ctx, [meta], type, true);
-      } else {
-        meta.links = convertDiscoverDeepLinks(ctx, meta.links);
-      }
+      const [meta] = await applyPosterModifications(
+        ctx,
+        [fetched],
+        type,
+        // Poster services know titles, not people.
+        !!ctx.userData.usePosterServiceForMeta && type !== 'person'
+      );
       if (meta.videos) {
         const context = await StreamContext.create(type, id, ctx.userData);
         ctx.streamContext = context;

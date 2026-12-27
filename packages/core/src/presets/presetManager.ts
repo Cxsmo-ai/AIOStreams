@@ -97,6 +97,7 @@ import { HdHubPreset } from './hdhub.js';
 import { KuratoPreset } from './kurato.js';
 import { PenguPlayPreset } from './penguplay.js';
 import { BaguettioPreset } from './baguettio.js';
+import { IlCorsaroViolaPreset } from './ilCorsaroViola.js';
 import { Preset } from './index.js';
 
 let PRESET_LIST: string[] = [
@@ -136,6 +137,7 @@ let PRESET_LIST: string[] = [
   'nzbhydra',
   'stremio-gdrive',
   'jackettio',
+  'ilCorsaroViola',
   'peerflix',
   'orion',
   'torrents-db',
@@ -241,6 +243,8 @@ export class PresetManager {
         return TorboxAddonPreset;
       case 'jackettio':
         return JackettioPreset;
+      case 'ilCorsaroViola':
+        return IlCorsaroViolaPreset;
       case 'easynews':
         return EasynewsPreset;
       case 'easynewsPlus':

@@ -22,7 +22,13 @@ import {
 import { createFormatter, FormatterContext } from '../formatters/index.js';
 import { applyTorboxPresentation } from '../debrid/torbox-presentation.js';
 import { AIOStreamsError, AIOStreamsResponse } from '../main/types.js';
-import { Cache, createLogger, getTimeTakenSincePoint } from '../utils/index.js';
+import {
+  Cache,
+  createLogger,
+  getTimeTakenSincePoint,
+  nextTurn,
+  turnSpent,
+} from '../utils/index.js';
 import { generateBingeGroup } from './utils.js';
 
 type ErrorOptions = {
@@ -199,7 +205,7 @@ export class StremioTransformer {
     } = response;
     const { provideStreamData, disableAutoplay } = options ?? {};
 
-    let transformedStreams: AIOStream[] = [];
+    const transformedStreams: AIOStream[] = [];
 
     const start = Date.now();
 
@@ -226,21 +232,24 @@ export class StremioTransformer {
       logger.debug({ err: err?.message }, 'Universal Deepbrid OpenSubtitles resolution skipped or failed');
     }
 
-    transformedStreams = await Promise.all(
-      streams.map(async (stream: ParsedStream, index: number) => {
-        const aioStream = await this.convertParsedStreamToStream(stream, formatter, index, {
+    for (const [index, stream] of streams.entries()) {
+      if (turnSpent()) await nextTurn();
+      transformedStreams.push(
+        await this.convertParsedStreamToStream(stream, formatter, index, {
           disableAutoplay: disableAutoplay ?? false,
           provideStreamData: provideStreamData ?? false,
-        });
-        if (globalSubtitles.length > 0) {
-          const existing = aioStream.subtitles || [];
-          const existingIds = new Set(existing.map(s => s.id || s.url));
-          const additions = globalSubtitles.filter(s => !existingIds.has(s.id || s.url));
-          aioStream.subtitles = [...existing, ...additions];
-        }
-        return aioStream;
-      })
-    );
+        })
+      );
+      const aioStream = transformedStreams[transformedStreams.length - 1];
+      if (globalSubtitles.length > 0) {
+        const existing = aioStream.subtitles || [];
+        const existingIds = new Set(existing.map((s) => s.id || s.url));
+        const additions = globalSubtitles.filter(
+          (s) => !existingIds.has(s.id || s.url)
+        );
+        aioStream.subtitles = [...existing, ...additions];
+      }
+    }
 
     logger.info(
       `Transformed ${streams.length} streams using ${this.userData.formatter.id} formatter in ${getTimeTakenSincePoint(start)}`

@@ -1,23 +1,21 @@
 {
   "schema_version": 1,
   "upstream_repository": "https://github.com/AIOStreams/engine",
-  "source_branch": "perf/usenet-engine",
-  "base_commit": "59f71df3a9fe27b62441e5a06c0822b7b5cb70d2",
-  "base_tree": "c914dc50975e55cfa47be64c48a12ccd9371f9c6",
-  "engine_version": "1.2.8",
-  "optimization_commit": "712a0fb5951c5d5449edc259a8d6c16b2e6b0718",
-  "optimization_tree": "cfad6580efe28a6c170a2fe089e240cb84507b9b",
-  "integration_fix_commit": "d58cf830b98ce368b5d0d567edbc566728b4bd83",
-  "intermediate_tree": "8fcd7e328f181c29f06dcc5f358114d204fb35ac",
-  "hardening_commit": "5b95a3ef6bec44b02ef94293dcbef5388fb66e78",
-  "final_tree": "9f3bed14229da7a44d36b4f83b62f50dc9554dd5",
-  "cargo_lock_sha256": "1c7e1fa20af5bc77b9a0a4c07b571f2740567323947b84c1c6819306e2962caa",
+  "base_commit": "b0dbbcfd042c028ff6d059e88fd93d0676f1527c",
+  "base_tree": "1b1fc2d5b4478c81fb550bf1ca063a0fa70ae20b",
+  "engine_version": "1.2.12",
+  "optimization_commit": "40949698b3e97644a61c01196e697802b5303778",
+  "optimization_tree": "78d3e46b31b4e0cd3ec1df74163b233c65c35fda",
+  "intermediate_tree": "129f23026eb8a9cc901b819acabfab1da6eb5fa4",
+  "hardening_commit": "4066184a882be237ae96af9035fa30705ee9c32c",
+  "final_tree": "bb082c7f026aa6f341145335c2a630e92ff9b761",
+  "cargo_lock_sha256": "f383db13810eb2143b3938351ba0fd8e76d3f3b5a4aa017bdf548cc4a522c2b5",
   "license": "AGPL-3.0-only",
   "patches": [
     {
-      "file": "0001-v1.2.8-to-712a0fb.patch",
-      "sha256": "e4b57566620ff691a9ecbd2a641ea9c28f6abb99806d5a83dcd407f34f16378c",
-      "description": "Exact source delta from the upstream v1.2.8 base to the user's Antigravity optimization commit."
+      "file": "0001-v1.2.12-optimizations.patch",
+      "sha256": "90b7aac286eb07a634d238918b77a77ee7f9b99a1ff7de5b02c77a4f932649e2",
+      "description": "The fork's engine optimizations, rebased from upstream v1.2.8 onto v1.2.12."
     },
     {
       "file": "0002-benchmark-complete-seek.patch",
@@ -26,7 +24,7 @@
     },
     {
       "file": "0003-hedge-budget-and-live-reads.patch",
-      "sha256": "5e392a9e22d25d7b63a5c90e95fb46c36fed29308422bbb4b81556a438dae217",
+      "sha256": "c5f6c233e8aed97873699736147d4ebad0d6b7136ab8bee3e032441f481a787f",
       "description": "Avoid single-provider hedge timer spin, release abandoned hedge reservations, and fail live benchmark runs on incomplete reads."
     }
   ]

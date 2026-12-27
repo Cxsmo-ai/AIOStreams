@@ -270,7 +270,7 @@ Download it again when an update changes `ENGINE_VERSION`.
 
 #### Using the fork's optimized engine
 
-This fork's Dockerfile defaults to `ENGINE_FROM=patched`, which builds the pinned AIOStreams engine v1.2.8 source with the fork's reproducible optimization patch set. The build verifies the upstream base commit, each resulting source tree, patch SHA-256 values, and the locked Cargo dependency file before compiling. The image includes `/usr/local/share/aiostreams-engine/build-info.json` with source and binary provenance; the engine still reports version `1.2.8` to preserve compatibility. The default `ENGINE_BUILD_PROFILE=standard` keeps portable compiler settings.
+This fork's Dockerfile defaults to `ENGINE_FROM=patched`, which builds the pinned AIOStreams engine v1.2.12 source with the fork's reproducible optimization patch set. The build verifies the upstream base commit, each resulting source tree, patch SHA-256 values, and the locked Cargo dependency file before compiling. The image includes `/usr/local/share/aiostreams-engine/build-info.json` with source and binary provenance; the engine still reports version `1.2.12` to preserve compatibility. The default `ENGINE_BUILD_PROFILE=standard` keeps portable compiler settings.
 
 For an Oracle Ampere A1 / Neoverse-N1 host, the `antigravity-n1` profile reproduces the known Antigravity engine build inputs: Rust/Cargo 1.98.1, `-C target-cpu=neoverse-n1`, LTO, one codegen unit, and the debug/strip settings recorded by that build. It is deliberately restricted to native ARM64 builds and requires the pinned ARM64 Rust builder image. For example:
 
