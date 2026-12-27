@@ -1,22 +1,43 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   AIOStreams,
   AIOStreamResponse,
   config as appConfig,
   createLogger,
+  progressiveStreamKey,
+  shortHash,
   StremioTransformer,
+  type ParsedStream,
+  type ProgressiveSource,
 } from '@aiostreams/core';
 import { trackResource } from '../../middlewares/analytics.js';
 import {
   observeProgressiveResponse,
   startProgressiveHeartbeat,
   waitForProgressiveDrain,
+  PROGRESSIVE_HEARTBEAT_INTERVAL_MS,
 } from './progressiveStreamLifecycle.js';
 import { fingerprintProgressiveStreams } from './progressiveFingerprint.js';
+import {
+  DeltaReader,
+  ProgressiveJobRegistry,
+  type DeltaEntry,
+  type ProgressiveJob,
+} from './progressiveDelta.js';
+import { createLineSink } from './progressiveSink.js';
 
 const router: Router = Router();
 const logger = createLogger('server');
+
+/** Shortest gap between two patches to one reader; the first is immediate. */
+const PATCH_INTERVAL_MS = 150;
+
+const jobs = new ProgressiveJobRegistry({
+  graceMs: 20_000,
+  resultTtlMs: 60_000,
+  maxJobs: 200,
+});
 
 interface StreamParams {
   type: string;
@@ -25,29 +46,241 @@ interface StreamParams {
 
 type ProgressiveEvent =
   | { event: 'hello'; version: 1 }
-  | { event: 'snapshot'; complete: false; streams: AIOStreamResponse['streams'] }
-  | { event: 'complete'; complete: true; streams: AIOStreamResponse['streams'] };
+  | {
+      event: 'snapshot';
+      complete: false;
+      streams: AIOStreamResponse['streams'];
+    }
+  | {
+      event: 'complete';
+      complete: true;
+      streams: AIOStreamResponse['streams'];
+    };
+
+interface ResolveHandlers {
+  isStopped: () => boolean;
+  onSources?: (sources: ProgressiveSource[]) => void;
+  onStreams: (
+    streams: AIOStreamResponse['streams'],
+    sourceOf: Map<object, ParsedStream>,
+    complete: boolean
+  ) => Promise<void> | void;
+}
+
+function wantsStreamData(req: Pick<Request, 'headers' | 'requestIp'>): boolean {
+  const setting = appConfig.api.provideStreamData;
+  if (setting === null) {
+    return req.headers['user-agent']?.includes('AIOStreams/') ?? false;
+  }
+  return typeof setting === 'boolean'
+    ? setting
+    : setting.includes(req.requestIp || '');
+}
+
+/** Run one scrape, reporting each filtered view and finally the full result. */
+async function resolveProgressive(
+  userData: NonNullable<Request['userData']>,
+  { type, id }: StreamParams,
+  provideStreamData: boolean,
+  signal: AbortSignal,
+  handlers: ResolveHandlers
+): Promise<void> {
+  const stopped = () => signal.aborted || handlers.isStopped();
+  const transformer = new StremioTransformer(userData);
+  const aiostreams = await new AIOStreams(userData).initialise();
+  if (stopped()) return;
+  const disableAutoplay = await aiostreams.shouldStopAutoPlay(type, id);
+  if (stopped()) return;
+
+  const transform = async (
+    response: Parameters<StremioTransformer['transformStreams']>[0],
+    complete: boolean
+  ) => {
+    const context = aiostreams.getStreamContext();
+    if (!context) return false;
+    const sourceOf = new Map<object, ParsedStream>();
+    const transformed = await transformer.transformStreams(
+      response,
+      context.toFormatterContext(response.data.streams),
+      {
+        provideStreamData,
+        disableAutoplay,
+        includeUniversalSubtitles: complete,
+        onStream: (output, source) => sourceOf.set(output, source),
+      }
+    );
+    if (stopped()) return true;
+    await handlers.onStreams(transformed.streams, sourceOf, complete);
+    return true;
+  };
+
+  const response = await aiostreams.getStreams(
+    id,
+    type,
+    false,
+    async (partial) => {
+      if (stopped()) return;
+      if (partial.sources) handlers.onSources?.(partial.sources);
+      // Partial provider failures must not become clickable error cards; the
+      // final response carries the authoritative errors.
+      await transform({ ...partial, errors: [] }, false);
+    },
+    signal
+  );
+  if (stopped()) return;
+  if (!(await transform(response, true))) {
+    throw new Error('Stream context not available');
+  }
+}
+
+function toEntries(
+  streams: AIOStreamResponse['streams'],
+  sourceOf: Map<object, ParsedStream>
+): DeltaEntry[] {
+  return streams.map((stream) => {
+    const source = sourceOf.get(stream);
+    return {
+      // Error and statistics cards have no source stream.
+      key: source
+        ? progressiveStreamKey(source)
+        : shortHash(`${stream.name}\u0000${stream.description}`),
+      json: JSON.stringify(stream),
+    };
+  });
+}
+
+function setStreamingHeaders(res: Response): void {
+  res.status(200);
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.setHeader('Connection', 'keep-alive');
+}
+
+/** Protocol v2: see docs/progressive-streams.md. */
+async function serveDelta(
+  req: Request<StreamParams>,
+  res: Response
+): Promise<void> {
+  const { type, id } = req.params;
+  const userData = req.userData!;
+  const provideStreamData = wantsStreamData(req);
+  const jobKey = createHash('sha256')
+    .update(
+      JSON.stringify([userData, type, id, provideStreamData, req.requestIp])
+    )
+    .digest('hex');
+
+  setStreamingHeaders(res);
+  const sink = createLineSink(req, res);
+  res.flushHeaders();
+
+  const { job, joined, release } = jobs.acquire(
+    jobKey,
+    async (job: ProgressiveJob, signal) => {
+      try {
+        await resolveProgressive(
+          userData,
+          { type, id },
+          provideStreamData,
+          signal,
+          {
+            isStopped: () => false,
+            onSources: (sources) => job.setSources(sources),
+            onStreams: (streams, sourceOf, complete) => {
+              const entries = toEntries(streams, sourceOf);
+              if (complete) job.complete(entries);
+              else job.setEntries(entries);
+            },
+          }
+        );
+      } catch (error) {
+        if (!signal.aborted) {
+          logger.warn(
+            { code: 'PROGRESSIVE_REQUEST_FAILED' },
+            'progressive stream request failed'
+          );
+        }
+        job.fail();
+      }
+    },
+    req.query.fresh === '1'
+  );
+
+  let closed = false;
+  let wake: (() => void) | undefined;
+  const notify = () => wake?.();
+  const unsubscribe = job.subscribe(notify);
+  const lifecycle = observeProgressiveResponse(res, () => {
+    closed = true;
+    notify();
+  });
+
+  try {
+    const reader = new DeltaReader();
+    await sink.write(
+      `${JSON.stringify({ event: 'hello', version: 2, seq: 0, joined, heartbeatMs: PROGRESSIVE_HEARTBEAT_INTERVAL_MS })}\n`
+    );
+    while (!closed) {
+      const version = job.version;
+      const lines = reader.frames(job);
+      if (lines.length) await sink.write(`${lines.join('\n')}\n`);
+      if (reader.done) break;
+      if (lines.some((line) => line.startsWith('{"event":"patch"'))) {
+        // Let changes collect instead of sending one patch per provider batch.
+        await new Promise((resolve) => setTimeout(resolve, PATCH_INTERVAL_MS));
+      }
+      if (closed || job.version !== version) continue;
+      const idle = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(
+          () => resolve(true),
+          PROGRESSIVE_HEARTBEAT_INTERVAL_MS
+        );
+        wake = () => {
+          clearTimeout(timer);
+          resolve(false);
+        };
+      });
+      wake = undefined;
+      if (idle) await sink.write('\n');
+    }
+    sink.end();
+  } catch {
+    // The reader went away mid-write; the shared job decides what happens next.
+  } finally {
+    unsubscribe();
+    lifecycle.dispose();
+    release();
+  }
+}
 
 router.use(trackResource('stream'));
 
 /**
- * Opt-in NDJSON stream for the modified Nuvio client. Every snapshot is a
- * complete, cumulative AIOStreams view; the final event is the authoritative
- * response. The ordinary Stremio JSON endpoint is intentionally untouched.
+ * Opt-in progressive results as NDJSON for any client that supports it. The
+ * ordinary Stremio JSON endpoint is intentionally untouched.
+ *
+ * `?pv=2` sends keyed changes. Without it, every snapshot is a complete
+ * cumulative view and the final event is the authoritative response.
  */
 router.get(
   '/:type/:id.ndjson',
-  async (
-    req: Request<StreamParams>,
-    res: Response,
-    next: NextFunction
-  ) => {
+  async (req: Request<StreamParams>, res: Response, next: NextFunction) => {
     if (!req.userData) {
       res.status(200).json({
         event: 'complete',
         complete: true,
         streams: [],
       });
+      return;
+    }
+    if (req.query.pv === '2') {
+      try {
+        await serveDelta(req, res);
+      } catch (error) {
+        if (!res.headersSent) next(error);
+        else res.end();
+      }
       return;
     }
 
@@ -60,11 +293,7 @@ router.get(
     let terminalFrameQueuedAt: number | undefined;
     let resolutionCompleted = false;
 
-    res.status(200);
-    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.setHeader('Connection', 'keep-alive');
+    setStreamingHeaders(res);
     res.flushHeaders();
     res.once('finish', () => {
       if (terminalFrameQueuedAt === undefined) return;
@@ -109,7 +338,6 @@ router.get(
       if (terminal) terminalFrameQueuedAt = Date.now();
       if (accepted) return;
       await waitForProgressiveDrain(res);
-      if (responseLifecycle.isDisconnected()) return;
     };
 
     try {
@@ -117,74 +345,28 @@ router.get(
       if (responseLifecycle.isDisconnected()) return;
       if (!closed) stopHeartbeat = startProgressiveHeartbeat(res);
 
-      const { type, id } = req.params;
-      const transformer = new StremioTransformer(req.userData);
-      const provideSetting = appConfig.api.provideStreamData;
-      const provideStreamData =
-        provideSetting === null
-          ? (req.headers['user-agent']?.includes('AIOStreams/') ?? false)
-          : typeof provideSetting === 'boolean'
-            ? provideSetting
-            : provideSetting.includes(req.requestIp || '');
-
-      if (responseLifecycle.isDisconnected()) return;
-      const aiostreams = await new AIOStreams(req.userData).initialise();
-      if (responseLifecycle.isDisconnected()) return;
-      const disableAutoplay = await aiostreams.shouldStopAutoPlay(type, id);
-      if (responseLifecycle.isDisconnected()) return;
       let lastFingerprint = '';
-
-      const response = await aiostreams.getStreams(
-        id,
-        type,
-        false,
-        async (partial) => {
-          if (closed || partial.data.streams.length === 0) return;
-          const context = aiostreams.getStreamContext();
-          if (!context) return;
-
-          // Do not turn a partial provider failure into a clickable error card.
-          // The terminal response carries the normal authoritative errors.
-          const transformed = await transformer.transformStreams(
-            { ...partial, errors: [] },
-            context.toFormatterContext(partial.data.streams),
-            {
-              provideStreamData,
-              disableAutoplay,
-              includeUniversalSubtitles: false,
+      await resolveProgressive(
+        req.userData,
+        req.params,
+        wantsStreamData(req),
+        controller.signal,
+        {
+          isStopped: () => responseLifecycle.isDisconnected(),
+          onStreams: async (streams, _sourceOf, complete) => {
+            if (complete) {
+              resolutionCompleted = true;
+              await writeEvent({ event: 'complete', complete: true, streams });
+              return;
             }
-          );
-          if (responseLifecycle.isDisconnected()) return;
-          const fingerprint = fingerprintProgressiveStreams(
-            transformed.streams
-          );
-          if (fingerprint === lastFingerprint) return;
-          lastFingerprint = fingerprint;
-          await writeEvent({
-            event: 'snapshot',
-            complete: false,
-            streams: transformed.streams,
-          });
-        },
-        controller.signal
+            if (streams.length === 0) return;
+            const fingerprint = fingerprintProgressiveStreams(streams);
+            if (fingerprint === lastFingerprint) return;
+            lastFingerprint = fingerprint;
+            await writeEvent({ event: 'snapshot', complete: false, streams });
+          },
+        }
       );
-      resolutionCompleted = true;
-
-      if (!closed) {
-        const context = aiostreams.getStreamContext();
-        if (!context) throw new Error('Stream context not available');
-        const transformed = await transformer.transformStreams(
-          response,
-          context.toFormatterContext(response.data.streams),
-          { provideStreamData, disableAutoplay, includeUniversalSubtitles: true }
-        );
-        if (responseLifecycle.isDisconnected()) return;
-        await writeEvent({
-          event: 'complete',
-          complete: true,
-          streams: transformed.streams,
-        });
-      }
       if (!res.writableEnded) res.end();
     } catch (error) {
       if (closed || res.writableEnded) return;

@@ -9,12 +9,7 @@ export type ProgressiveDisconnectSource = 'response-close' | 'response-error';
 
 export type ProgressiveHeartbeatResponse = Pick<
   ServerResponse,
-  | 'destroyed'
-  | 'writableEnded'
-  | 'writableNeedDrain'
-  | 'write'
-  | 'once'
-  | 'off'
+  'destroyed' | 'writableEnded' | 'writableNeedDrain' | 'write' | 'once' | 'off'
 >;
 
 export const PROGRESSIVE_HEARTBEAT_INTERVAL_MS = 15_000;

@@ -56,6 +56,17 @@ export function isNonFatalDeepbridUsenetError(error: {
   );
 }
 import { applyLiveSeeders } from '../torrent/integration/seeders.js';
+import { createLatestOnlyRunner } from './latestOnly.js';
+
+/** Per-addon progress, safe to send to clients (no URLs or error text). */
+export interface ProgressiveSource {
+  id: string;
+  name: string;
+  state: 'running' | 'done' | 'empty' | 'error';
+  count: number;
+  ms?: number;
+  error?: string;
+}
 
 /**
  * Per-addon outcome tracked through {@link StreamFetcher.fetch} and surfaced
@@ -129,6 +140,7 @@ class StreamFetcher {
     onProgress?: (progress: {
       streams: ParsedStream[];
       errors: { title?: string; description?: string }[];
+      sources?: ProgressiveSource[];
     }) => Promise<void> | void,
     signal?: AbortSignal
   ): Promise<{
@@ -157,45 +169,47 @@ class StreamFetcher {
     let mediaInfoMs = 0;
     const start = Date.now();
 
-    // Progressive consumers (currently the opt-in Nuvio client) receive a
-    // cumulative raw snapshot. The normal fetch path never installs this
-    // callback and therefore has exactly the same work and ordering as before.
-    const progressiveStreams = new Map<string, ParsedStream>();
+    // Progressive consumers receive a cumulative raw snapshot. The normal fetch
+    // path never installs this callback and keeps the same work and ordering.
+    const progressiveStreams = new Map<string, Map<string, ParsedStream>>();
     const progressiveErrors = new Map<
       string,
       { title?: string; description?: string }
     >();
-    let progressiveCallback = Promise.resolve();
-    const reportProgress = onProgress
-      ? (progress: {
-          streams: ParsedStream[];
-          errors: { title?: string; description?: string }[];
-        }) => {
-          for (const stream of progress.streams) {
-            // Keep same-ID streams from distinct addons visible until the
-            // normal final deduplicator applies the configured policy.
-            progressiveStreams.set(
-              `${stream.addon.manifestUrl}\u0000${stream.id}`,
-              stream
-            );
-          }
-          for (const error of progress.errors) {
+    const progressiveSources = new Map<string, ProgressiveSource>();
+    const sourceId = (addon: Addon) => addon.instanceId ?? getAddonName(addon);
+    const progressRunner = onProgress
+      ? createLatestOnlyRunner(onProgress)
+      : undefined;
+    const reportProgress = progressRunner
+      ? (errors: { title?: string; description?: string }[] = []) => {
+          for (const error of errors) {
             const key = `${error.title ?? ''}\u0000${error.description ?? ''}`;
             progressiveErrors.set(key, error);
           }
-          const snapshot = {
-            streams: [...progressiveStreams.values()],
-            errors: [...progressiveErrors.values()],
-          };
           if (signal?.aborted) {
             throw signal.reason ?? new DOMException('Aborted', 'AbortError');
           }
-          progressiveCallback = progressiveCallback.then(() =>
-            onProgress(snapshot)
-          );
-          return progressiveCallback;
+          // Never awaited: a slow consumer must not stall provider work.
+          progressRunner.push({
+            streams: [...progressiveStreams.values()].flatMap((streams) => [
+              ...streams.values(),
+            ]),
+            errors: [...progressiveErrors.values()],
+            sources: [...progressiveSources.values()],
+          });
         }
       : undefined;
+    const addProgressiveStreams = (addon: Addon, streams: ParsedStream[]) => {
+      // Keep same-ID streams from distinct addons visible until the normal
+      // final deduplicator applies the configured policy.
+      let byId = progressiveStreams.get(addon.manifestUrl);
+      if (!byId) {
+        byId = new Map();
+        progressiveStreams.set(addon.manifestUrl, byId);
+      }
+      for (const stream of streams) byId.set(stream.id, stream);
+    };
 
     // Seed every input addon with `not_started` so anything filtered out (or
     // never reached on the dynamic path) is attributable to a disposition.
@@ -372,39 +386,44 @@ class StreamFetcher {
       const groupStart = Date.now();
       let results: Array<Awaited<ReturnType<typeof fetchFromAddon>>>;
       if (reportProgress) {
-        // Preserve the configured addon order for the eventual final result,
-        // while reporting each completed addon immediately.
-        const slots = new Array<Awaited<ReturnType<typeof fetchFromAddon>>>(
-          addons.length
-        );
-        const arrivals: Array<Awaited<ReturnType<typeof fetchFromAddon>>> = [];
-        const partialByAddon = new Map<string, ParsedStream[]>();
-        await Promise.all(
-          addons.map(async (addon, index) => {
-            const result = await fetchFromAddon(addon, async (streams) => {
-              partialByAddon.set(addon.manifestUrl, streams);
-              await reportProgress({
-                streams: [
-                  ...arrivals.flatMap((item) => item.streams),
-                  ...[...partialByAddon.values()].flat(),
-                ],
-                errors: arrivals.flatMap((item) => item.errors),
-              });
-            });
-            partialByAddon.delete(addon.manifestUrl);
-            slots[index] = result;
-            arrivals.push(result);
-            await reportProgress({
-              streams: [
-                ...arrivals.flatMap((item) => item.streams),
-                ...[...partialByAddon.values()].flat(),
-              ],
-              errors: arrivals.flatMap((item) => item.errors),
-            });
-          })
-        );
-        await progressiveCallback;
-        results = slots;
+        // Results keep the configured addon order for the final result, while
+        // each addon is reported as soon as it has something.
+        const pending = addons.map(async (addon) => {
+          const id = sourceId(addon);
+          const source: ProgressiveSource = {
+            id,
+            name: getAddonName(addon),
+            state: 'running',
+            count: 0,
+          };
+          progressiveSources.set(id, source);
+          const result = await fetchFromAddon(addon, (streams) => {
+            addProgressiveStreams(addon, streams);
+            progressiveSources.set(id, { ...source, count: streams.length });
+            reportProgress();
+          });
+          const disposition = dispositions.get(addon.manifestUrl);
+          addProgressiveStreams(addon, result.streams);
+          progressiveSources.set(id, {
+            ...source,
+            state:
+              disposition?.status === 'error'
+                ? 'error'
+                : result.streams.length === 0
+                  ? 'empty'
+                  : 'done',
+            count: result.streams.length,
+            ms: disposition?.latencyMs,
+            error:
+              disposition?.status === 'error'
+                ? (disposition.errorKind ?? 'addon_error')
+                : undefined,
+          });
+          reportProgress(result.errors);
+          return result;
+        });
+        reportProgress();
+        results = await Promise.all(pending);
       } else {
         results = await Promise.all(
           addons.map((addon) => fetchFromAddon(addon))
@@ -871,6 +890,8 @@ class StreamFetcher {
       },
       'fetch complete'
     );
+    // Stop progress before the final pipeline runs; late addons are ignored.
+    await progressRunner?.close();
 
     // Sort statistic streams by time ascending
     const statStreamsWithTime = allStatisticStreams.map((stat) => {

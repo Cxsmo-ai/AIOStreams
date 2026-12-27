@@ -49,6 +49,10 @@ import type {
 } from './types.js';
 import { buildStatistics } from './statistics.js';
 import { countDeepbridFinderStreams } from '../streams/deepbrid-observability.js';
+import type { ProgressiveSource } from '../streams/fetcher.js';
+import StreamFilterer from '../streams/filterer.js';
+import StreamPrecomputer from '../streams/precomputer.js';
+import StreamDeduplicator from '../streams/deduplicator.js';
 import { applyDeepbridSubtitleConversion } from '../builtins/deepbrid-usenet/subtitles.js';
 import { createDeepbridSubtitleConversionUrl } from '../builtins/deepbrid-usenet/playback.js';
 import { precacheCache } from './caches.js';
@@ -97,7 +101,7 @@ export type StreamsResponse = AIOStreamsResponse<{
 }>;
 
 export type StreamProgressCallback = (
-  response: StreamsResponse
+  response: StreamsResponse & { sources?: ProgressiveSource[] }
 ) => Promise<void> | void;
 
 /**
@@ -288,6 +292,34 @@ function getNextEpisode(
     }
   }
   return { season, episode };
+}
+
+/**
+ * The fetcher filters a whole addon group only once it has finished, so apply
+ * the same steps to a partial set before showing it: excluded and blocklisted
+ * streams must never appear. Works on copies because the pipeline rewrites
+ * URLs and tags in place, and uses its own filterer to leave the request's
+ * statistics alone.
+ */
+async function prepareProgressiveStreams(
+  ctx: AIOStreamsContext,
+  streams: ParsedStream[],
+  context: StreamContext
+): Promise<ParsedStream[]> {
+  const copies = streams.map(({ addon, ...stream }) => ({
+    ...structuredClone(stream),
+    addon,
+  }));
+  const filterer = new StreamFilterer(ctx.userData);
+  const precomputer = new StreamPrecomputer(ctx.userData);
+  await precomputer.precomputeSeaDexOnly(copies, context);
+  await resolveStoredMediaInfo(copies, context);
+  await resolveRemuxDbMediaInfo(copies, context, ctx.userData);
+  const filtered = await new StreamDeduplicator(ctx.userData).deduplicate(
+    await filterer.filterBlocklisted(await filterer.filter(copies, context))
+  );
+  await precomputer.precomputePreferred(filtered, context);
+  return filtered;
 }
 
 export async function processStreams(
@@ -888,9 +920,8 @@ export async function getStreams(
   ctx.streamContext = context;
 
   const pipelineTtl = appConfig.resources.cache.pipeline.ttl;
-  // A progressive request must execute the fetcher so that snapshots can be
-  // delivered. It is intentionally never served from the final-result cache.
-  const usePipelineCache = !preCaching && !onProgress && pipelineTtl > 0;
+  // Progressive requests share it: a hit is simply complete at once.
+  const usePipelineCache = !preCaching && pipelineTtl > 0;
   // Hash the full userData: it captures everything the pipeline output depends
   // on
   let pipelineCacheKey = '';
@@ -928,7 +959,6 @@ export async function getStreams(
     context,
     onProgress
       ? async (progress) => {
-          if (progress.streams.length === 0) return;
           let partial: Awaited<ReturnType<typeof processStreams>>;
           try {
             // Reuse the canonical AIOStreams processor for every snapshot, so
@@ -938,7 +968,7 @@ export async function getStreams(
             // expansion) remain exclusive to the terminal response.
             partial = await processStreams(
               ctx,
-              progress.streams,
+              await prepareProgressiveStreams(ctx, progress.streams, context),
               context,
               false,
               undefined,
@@ -961,6 +991,7 @@ export async function getStreams(
             success: true,
             data: { streams: partial.streams, statistics: [] },
             errors: [...progress.errors, ...partial.errors],
+            sources: progress.sources,
           });
         }
       : undefined,

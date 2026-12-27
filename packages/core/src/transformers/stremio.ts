@@ -196,6 +196,7 @@ export class StremioTransformer {
       provideStreamData?: boolean;
       disableAutoplay?: boolean;
       includeUniversalSubtitles?: boolean;
+      onStream?: (output: AIOStream, source: ParsedStream) => void;
     }
   ): Promise<AIOStreamResponse> {
     const formatter = createFormatter(formatterContext);
@@ -241,6 +242,7 @@ export class StremioTransformer {
         })
       );
       const aioStream = transformedStreams[transformedStreams.length - 1];
+      options?.onStream?.(aioStream, stream);
       if (globalSubtitles.length > 0) {
         const existing = aioStream.subtitles || [];
         const existingIds = new Set(existing.map((s) => s.id || s.url));
