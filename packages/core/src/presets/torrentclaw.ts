@@ -106,10 +106,17 @@ type TorrentClawSearchPage<T> = {
 // TorrentClaw's public API currently accepts pages through page 1000.
 const TORRENTCLAW_MAX_SEARCH_PAGE = 1_000;
 
-/** Consume every API search page; page size is not a result-count limit. */
+/**
+ * ID remapping wants an exact title match, which relevance ordering puts first.
+ * Walking every page of a common title got the whole instance rate-limited.
+ */
+const TORRENTCLAW_REMAP_SEARCH_PAGES = 2;
+
+/** Consume API search pages up to `maxPages`; page size is not a result limit. */
 export async function collectAllTorrentClawSearchPages<T>(
   firstPage: TorrentClawSearchPage<T>,
-  fetchPage: (page: number) => Promise<TorrentClawSearchPage<T>>
+  fetchPage: (page: number) => Promise<TorrentClawSearchPage<T>>,
+  maxPages = TORRENTCLAW_MAX_SEARCH_PAGE
 ): Promise<T[]> {
   const firstResults = Array.isArray(firstPage.results)
     ? firstPage.results
@@ -121,7 +128,11 @@ export async function collectAllTorrentClawSearchPages<T>(
   }
 
   const reportedPageCount = Math.ceil(total / pageSize);
-  const pageCount = Math.min(reportedPageCount, TORRENTCLAW_MAX_SEARCH_PAGE);
+  const pageCount = Math.min(
+    reportedPageCount,
+    maxPages,
+    TORRENTCLAW_MAX_SEARCH_PAGE
+  );
   const results = [...firstResults];
   const failedPages: number[] = [];
   // Fetch pages in small concurrent batches to avoid flooding TorrentClaw
@@ -469,7 +480,8 @@ async function discoverTorrentClawIds(
         const pageUrl = new URL(searchUrl);
         pageUrl.searchParams.set('page', String(page));
         return fetchJson(pageUrl.toString(), searchHeaders);
-      }
+      },
+      TORRENTCLAW_REMAP_SEARCH_PAGES
     );
 
     const ranked = candidates
@@ -992,7 +1004,7 @@ export class TorrentClawPreset extends Preset {
             id: 'enabled',
             name: 'Automatic Remapping',
             description:
-              'Use Cinemeta title/year metadata and TorrentClaw search when IDs do not return playable streams.',
+              'Use Cinemeta title/year metadata and TorrentClaw search when IDs do not return playable streams. Needs a TorrentClaw API key.',
             type: 'boolean',
             default: true,
           },
@@ -1039,7 +1051,7 @@ export class TorrentClawPreset extends Preset {
             id: 'searchLimit',
             name: 'Search Result Limit',
             description:
-              'Search results per API page. All pages are fetched; this does not cap matching titles or sources.',
+              'Search results per API page. The first two pages are searched for alternate IDs.',
             type: 'number',
             default: 50,
             constraints: { min: 1, max: 50, forceInUi: true },
@@ -1259,7 +1271,8 @@ export class TorrentClawPreset extends Preset {
     const expose = (items: Stream[]) =>
       filterTorrentClawStreamsForExposure(items, addon.serviceWrapped === true);
 
-    if (remapping.enabled === false || !/^tt\d+/i.test(id)) {
+    // Remapping searches the API, which is only worth its quota with a key.
+    if (remapping.enabled === false || !apiKey || !/^tt\d+/i.test(id)) {
       return expose(
         await enrichSeasonPackSizes(original, type, options.formatting || {})
       );

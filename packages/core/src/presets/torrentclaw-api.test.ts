@@ -25,6 +25,7 @@ import {
   mergeTorrentClawStreams,
   TorrentClawStreamParser,
 } from './torrentclaw.js';
+import { getTorrentClawTorrents } from './torrentclaw-api.js';
 
 const addon = {
   name: 'TorrentClaw',
@@ -618,5 +619,26 @@ test('respects account-linked TorrentClaw manifests that explicitly disable P2P'
       'https://example.test/eyJub1AyUCI6dHJ1ZX0/manifest.json'
     ),
     false
+  );
+});
+
+test('stops at the requested number of search pages', async () => {
+  const fetched: number[] = [];
+  const results = await collectAllTorrentClawSearchPages(
+    { total: 1000, pageSize: 50, results: ['a'] },
+    async (page) => {
+      fetched.push(page);
+      return { results: ['b'] };
+    },
+    2
+  );
+  assert.deepEqual(fetched, [2]);
+  assert.deepEqual(results, ['a', 'b']);
+});
+
+test('never calls the search API without a key', async () => {
+  assert.deepEqual(
+    await getTorrentClawTorrents({ type: 'movie', id: 'tt0111161' }),
+    []
   );
 });

@@ -478,6 +478,9 @@ export async function getTorrentClawTorrents(options: {
   timeout?: number;
   maxWait?: number;
 }): Promise<TorrentClawApiTorrent[]> {
+  // Without a key the search API returns no hashes, and its very small quota
+  // puts all of torrentclaw.com, stream feed included, into cooldown.
+  if (!options.apiKey) return [];
   const cacheKey = [
     options.type,
     options.id.toLowerCase(),
