@@ -1064,7 +1064,17 @@ export class StremThruService
       logger.debug(
         `Adding magnet to ${this.serviceName} for ${makeUrlLogSafe(magnet)}`
       );
-      magnetDownload = await this.addMagnet(magnet);
+      magnetDownload = await this.addMagnet(magnet).catch(async (error) => {
+        // TorBox can list a torrent it was just given a few seconds late.
+        if (
+          this.serviceName !== 'torbox' ||
+          !/no torrents found/i.test(String(error?.message))
+        ) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        return this.addMagnet(magnet);
+      });
       logger.debug(`Magnet download added for ${makeUrlLogSafe(magnet)}`, {
         status: magnetDownload.status,
         id: magnetDownload.id,

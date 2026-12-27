@@ -34,6 +34,7 @@ import TemplateOption, {
   type EndpointTestResult,
 } from '../../../shared/template-option';
 import MarkdownLite from '../../../shared/markdown-lite';
+import { TorboxServiceModal } from './torbox-service-modal';
 import { Tooltip } from '@aiostreams/ui/tooltip';
 import { BiTestTube } from 'react-icons/bi';
 import type {
@@ -649,6 +650,53 @@ function ServiceModal({
       return next;
     });
 
+  const useFor = choices.length > 1 && (
+    <section className="space-y-1.5">
+      <h3 className="text-xs font-medium text-[--muted]">Use for</h3>
+      <ul className="divide-y divide-gray-800 overflow-hidden rounded-md border border-gray-800">
+        {choices.map(({ id, label }) => {
+          const on = localCapabilities[id] !== false;
+          return (
+            <li
+              key={id}
+              className="flex items-center justify-between gap-3 px-3 py-2.5"
+            >
+              <span className="text-sm">{label}</span>
+              <Switch
+                aria-label={label}
+                value={on}
+                disabled={on && onCount === 1}
+                onValueChange={(v) => setCapability(id, v)}
+              />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+
+  const submit = (values: Record<string, any>) =>
+    onSubmit(
+      values,
+      Object.keys(localCapabilities).length > 0 ? localCapabilities : undefined
+    );
+
+  // TorBox signs in with a code or a key and has playback choices of its own.
+  if (serviceId === 'torbox') {
+    return (
+      <TorboxServiceModal
+        open={open}
+        onOpenChange={onOpenChange}
+        values={values}
+        credentials={credentials}
+        onSubmit={submit}
+        onClose={onClose}
+      >
+        {useFor}
+      </TorboxServiceModal>
+    );
+  }
+
   return (
     <Modal
       open={open}
@@ -659,12 +707,7 @@ function ServiceModal({
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          onSubmit(
-            localValues,
-            Object.keys(localCapabilities).length > 0
-              ? localCapabilities
-              : undefined
-          );
+          submit(localValues);
         }}
       >
         {credentials.map((opt) => {
@@ -713,30 +756,7 @@ function ServiceModal({
             </div>
           );
         })}
-        {choices.length > 1 && (
-          <section className="space-y-1.5">
-            <h3 className="text-xs font-medium text-[--muted]">Use for</h3>
-            <ul className="divide-y divide-gray-800 overflow-hidden rounded-md border border-gray-800">
-              {choices.map(({ id, label }) => {
-                const on = localCapabilities[id] !== false;
-                return (
-                  <li
-                    key={id}
-                    className="flex items-center justify-between gap-3 px-3 py-2.5"
-                  >
-                    <span className="text-sm">{label}</span>
-                    <Switch
-                      aria-label={label}
-                      value={on}
-                      disabled={on && onCount === 1}
-                      onValueChange={(v) => setCapability(id, v)}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
+        {useFor}
         <div className="flex gap-2">
           <Button
             type="button"

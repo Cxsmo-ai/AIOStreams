@@ -2,11 +2,12 @@ import { discLabel, isDiscImage } from './discs.js';
 import type { ParsedStream, UserData } from '../db/schemas.js';
 import { languageToCode } from '../utils/languages.js';
 import { getTorboxRouteConfig } from './torbox-config.js';
+import type { TorboxPlaybackQuality } from './torbox-client.js';
 
 export interface TorboxPresentation {
   service: 'TB';
   mode: 'native' | 'stream';
-  target: 'native' | '1080p' | '720p';
+  target: TorboxPlaybackQuality;
   cacheState: 'cached' | 'uncached' | 'unknown';
   cacheAndPlay: boolean;
   audio: string;
@@ -14,6 +15,12 @@ export interface TorboxPresentation {
   nativeFallback: boolean;
 }
 
+const PLAYBACK_PATH = '/api/v1/debrid/playback/';
+
+/**
+ * Label each TorBox stream with how it will play. Only our own playback links
+ * can be transcoded; another addon's link plays whatever that addon serves.
+ */
 export function decorateTorboxStreams(
   streams: ParsedStream[],
   userData: UserData
@@ -29,12 +36,12 @@ export function decorateTorboxStreams(
       globalCacheAndPlay?.enabled === true &&
       globalCacheAndPlay.streamTypes?.includes(type) === true;
     const cacheAndPlay = accountEnabled ?? inheritedCacheAndPlay;
-    const quality =
+    const disc =
       type === 'torrent' &&
       (isDiscImage(stream.filename) ||
-        stream.url?.includes('/api/v1/debrid/disc/'))
-        ? 'native'
-        : route.quality;
+        stream.url?.includes('/api/v1/debrid/disc/') === true);
+    const quality =
+      !disc && stream.url?.includes(PLAYBACK_PATH) ? route.quality : 'native';
     stream.torbox = {
       service: 'TB',
       mode: quality === 'native' ? 'native' : 'stream',
@@ -48,10 +55,7 @@ export function decorateTorboxStreams(
       cacheAndPlay,
       audio: route.audioLanguage,
       subtitle: route.subtitleLanguage,
-      nativeFallback:
-        quality !== 'native' &&
-        (route.audioLanguage.toLowerCase() !== 'auto' ||
-          !['auto', 'off'].includes(route.subtitleLanguage.toLowerCase())),
+      nativeFallback: false,
     };
     return stream;
   });
@@ -64,19 +68,21 @@ function preferenceCode(value: string): string {
   return languageToCode(value) ?? value.toUpperCase();
 }
 
+function versionLabel(target: TorboxPlaybackQuality): string {
+  if (target === 'native' || target === 'original') return target.toUpperCase();
+  return `${target.toUpperCase()} MAX`;
+}
+
 export function torboxPresentationLines(
   presentation: TorboxPresentation
 ): string[] {
   let header: string;
-  const target =
-    presentation.target === 'native'
-      ? 'NATIVE'
-      : `${presentation.target.toUpperCase()} MAX`;
+  const target = versionLabel(presentation.target);
   if (presentation.cacheState === 'cached') {
     header =
       presentation.mode === 'native'
         ? '⚡ TB · NATIVE'
-        : `⚡ TB · STREAM · ${target}`;
+        : `⚡ TB · TRANSCODE · ${target}`;
   } else if (
     presentation.cacheState === 'uncached' &&
     presentation.cacheAndPlay
@@ -87,19 +93,14 @@ export function torboxPresentationLines(
   } else if (presentation.cacheState === 'uncached') {
     header = `⬇ TB · DOWNLOAD · ${target}`;
   } else {
-    header = `TB · ${presentation.mode === 'native' ? 'NATIVE' : `STREAM · ${target}`}`;
+    header = `TB · ${presentation.mode === 'native' ? 'NATIVE' : `TRANSCODE · ${target}`}`;
   }
 
   if (presentation.mode === 'native') return [header];
   const tracks = `🔊 ${preferenceCode(presentation.audio)} · 💬 ${preferenceCode(
     presentation.subtitle
   )}`;
-  return [
-    header,
-    `${tracks}${
-      presentation.nativeFallback ? ' · ↩ NATIVE IF TRACKS MISSING' : ''
-    }`,
-  ];
+  return [header, tracks];
 }
 
 export function applyTorboxPresentation(
@@ -122,10 +123,16 @@ export function applyTorboxPresentation(
     stream.addon?.preset?.type === 'torrentclaw' &&
     stream.type === 'usenet' &&
     /unarr/i.test(stream.indexer ?? '');
+  const name = isTorrentClawUnarr
+    ? formatted.name.replace(/\bAIO\b/g, 'TB')
+    : formatted.name;
+  // Many players show only the name, so say there that it is a transcode.
+  const target = stream.torbox?.mode === 'stream' && stream.torbox.target;
+  const suffix = target
+    ? `▶ ${target === 'original' ? 'Original' : target}`
+    : '';
   return {
-    name: isTorrentClawUnarr
-      ? formatted.name.replace(/\bAIO\b/g, 'TB')
-      : formatted.name,
+    name: suffix && !name.includes(suffix) ? `${name}\n${suffix}` : name,
     description,
   };
 }

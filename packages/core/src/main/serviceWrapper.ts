@@ -1,3 +1,5 @@
+import { externalTorboxHash } from '../debrid/torbox-external.js';
+import { isDiscImage } from '../debrid/discs.js';
 import { Addon, ParsedStream, UserData } from '../db/schemas.js';
 import {
   constants,
@@ -954,4 +956,76 @@ export function getServiceCredential(service: {
     default:
       return text('apiKey');
   }
+}
+
+/**
+ * With TorBox transcoding on, take over other addons' TorBox torrent links:
+ * only a link through our own playback route can be transcoded.
+ */
+export async function transcodeExternalTorboxStreams(
+  streams: ParsedStream[],
+  context: StreamContext,
+  userData: UserData
+): Promise<ParsedStream[]> {
+  const route = getTorboxRouteConfig(userData);
+  if (route.quality === 'native') return streams;
+  const torbox = buildDebridServices(userData, false).find(
+    (service) => service.id === constants.TORBOX_SERVICE
+  );
+  if (!torbox) return streams;
+
+  const targets = new Map<ParsedStream, string>();
+  for (const stream of streams) {
+    if (
+      stream.service?.id !== 'torbox' ||
+      stream.service.cached !== true ||
+      stream.type !== 'debrid' ||
+      !stream.url ||
+      stream.url.includes('/api/v1/debrid/') ||
+      isDiscImage(stream.filename)
+    )
+      continue;
+    const hash = externalTorboxHash(stream);
+    if (hash) targets.set(stream, hash);
+  }
+  if (!targets.size) return streams;
+
+  const metadata = await buildMetadata(context);
+  const metadataToStore = metadata || { titles: [] };
+  const metadataId = getSimpleTextHash(JSON.stringify(metadataToStore));
+  await metadataStore().set(
+    metadataId,
+    metadataToStore,
+    appConfig.builtins.debrid.playbackLinkValidity,
+    true
+  );
+  const auth = buildEncryptedStoreAuths([torbox])[
+    constants.TORBOX_SERVICE
+  ] as string;
+
+  for (const [stream, hash] of targets) {
+    const filename = stream.filename ?? stream.folderName ?? 'video';
+    stream.url = generatePlaybackUrl(
+      auth,
+      metadataId,
+      {
+        type: 'torrent',
+        hash,
+        title: stream.folderName ?? filename,
+        sources: stream.torrent?.sources ?? [],
+        private: stream.torrent?.private,
+        fileIndex: metadata ? undefined : stream.torrent?.fileIdx,
+        cacheAndPlay:
+          userData.cacheAndPlay?.enabled &&
+          userData.cacheAndPlay?.streamTypes?.includes('torrent'),
+        autoRemoveDownloads: userData.autoRemoveDownloads,
+        torbox: route,
+      },
+      filename
+    );
+    // Headers meant for the other addon's link don't belong on ours.
+    stream.requestHeaders = undefined;
+    stream.responseHeaders = undefined;
+  }
+  return streams;
 }

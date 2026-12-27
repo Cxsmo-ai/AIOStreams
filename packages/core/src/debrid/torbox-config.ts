@@ -1,5 +1,8 @@
 import type { UserData } from '../db/schemas.js';
-import type { TorboxPlaybackQuality } from './torbox-client.js';
+import {
+  isTorboxPlaybackQuality,
+  type TorboxPlaybackQuality,
+} from './torbox-client.js';
 
 export interface TorboxRouteConfig {
   quality: TorboxPlaybackQuality;
@@ -22,10 +25,9 @@ export function getTorboxRouteConfig(
   const credentials =
     userData.services?.find((service) => service.id === 'torbox')
       ?.credentials ?? {};
-  const quality = String(credentials.playbackQuality ?? 'native');
   return {
-    quality: ['native', '1080p', '720p'].includes(quality)
-      ? (quality as TorboxPlaybackQuality)
+    quality: isTorboxPlaybackQuality(credentials.playbackQuality)
+      ? credentials.playbackQuality
       : 'native',
     audioLanguage: String(credentials.audioLanguage || 'auto'),
     subtitleLanguage: String(credentials.subtitleLanguage || 'off'),

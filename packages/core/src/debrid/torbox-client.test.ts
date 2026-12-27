@@ -123,10 +123,11 @@ test('uses resolution index 4 for 720p and supports WebDL stream type', async ()
   assert.equal(calls[1].url.searchParams.get('chosen_resolution_index'), '4');
 });
 
-test('falls back to the complete native file when preferred audio is absent', async () => {
-  const { client, calls } = queuedClient({
-    metadata: { audios: [{ language: 'jpn' }], subtitles: [] },
-  });
+test('keeps transcoding with the default track when the language is absent', async () => {
+  const { client, calls } = queuedClient(
+    { metadata: { audios: [{ language: 'jpn' }], subtitles: [] } },
+    { hls_url: 'https://cdn.example.test/a.m3u8' }
+  );
   const result = await client.resolvePlayback({
     type: 'usenet',
     itemId: 2,
@@ -134,22 +135,24 @@ test('falls back to the complete native file when preferred audio is absent', as
     token: 'test-token',
     quality: '1080p',
     audioLanguage: 'English',
-    subtitleLanguage: 'off',
+    subtitleLanguage: 'French',
     appendFilename: false,
   });
-  assert.equal(result.mode, 'native');
-  assert.equal(result.fallbackReason, 'preferred-audio-missing');
-  assert.equal(calls.length, 1);
-  assert.equal(new URL(result.url).pathname, '/v1/api/usenet/requestdl');
+  assert.equal(result.mode, 'stream');
+  assert.equal(calls[1].url.searchParams.get('chosen_audio_index'), '0');
+  assert.equal(calls[1].url.searchParams.get('chosen_subtitle_index'), 'null');
 });
 
-test('falls back to native for an explicitly requested image-only subtitle', async () => {
-  const { client } = queuedClient({
-    metadata: {
-      audios: [{ language: 'eng' }],
-      subtitles: [{ language: 'eng', codec: 'hdmv_pgs_subtitle' }],
+test('passes an image subtitle to TorBox when there is no text one', async () => {
+  const { client, calls } = queuedClient(
+    {
+      metadata: {
+        audios: [{ language: 'eng' }],
+        subtitles: [{ language: 'eng', codec: 'hdmv_pgs_subtitle' }],
+      },
     },
-  });
+    { hls_url: 'https://cdn.example.test/a.m3u8' }
+  );
   const result = await client.resolvePlayback({
     type: 'torrent',
     itemId: 2,
@@ -160,8 +163,8 @@ test('falls back to native for an explicitly requested image-only subtitle', asy
     subtitleLanguage: 'English',
     appendFilename: false,
   });
-  assert.equal(result.mode, 'native');
-  assert.equal(result.fallbackReason, 'subtitle-format-unsupported');
+  assert.equal(result.mode, 'stream');
+  assert.equal(calls[1].url.searchParams.get('chosen_subtitle_index'), '0');
 });
 
 test('falls back to native when the Stream API fails', async () => {

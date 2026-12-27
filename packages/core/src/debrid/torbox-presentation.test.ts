@@ -22,9 +22,9 @@ test('renders centralized cached, Cache & Play, and strict-track badges', () => 
       cacheAndPlay: false,
       audio: 'English',
       subtitle: 'French',
-      nativeFallback: true,
+      nativeFallback: false,
     }),
-    ['⚡ TB · STREAM · 1080P MAX', '🔊 EN · 💬 FR · ↩ NATIVE IF TRACKS MISSING']
+    ['⚡ TB · TRANSCODE · 1080P MAX', '🔊 EN · 💬 FR']
   );
   assert.equal(
     torboxPresentationLines({
@@ -45,6 +45,7 @@ test('TorBox account toggles override global Cache & Play for TorBox only', () =
   const stream = {
     type: 'usenet',
     resolution: '2160p',
+    url: 'https://aio.test/api/v1/debrid/playback/a/-/info/meta/file.mkv',
     service: { id: 'torbox', cached: false },
   } as unknown as ParsedStream;
   const userData = {
@@ -111,4 +112,30 @@ test('never routes TorBox native or HLS media through a configured proxy', () =>
     url: 'https://proxy.example.test',
   } as unknown as StreamProxyConfig;
   assert.equal(evaluateProxyStream(stream, proxy), 'skip');
+});
+
+test('one entry per source, transcoded only on our own playback links', () => {
+  const make = (url: string) =>
+    ({
+      url,
+      type: 'debrid',
+      service: { id: 'torbox', cached: true },
+    }) as unknown as ParsedStream;
+  const userData = {
+    services: [{ id: 'torbox', credentials: { playbackQuality: '2160p' } }],
+  } as unknown as UserData;
+  const out = decorateTorboxStreams(
+    [
+      make('https://aio.test/api/v1/debrid/playback/a/-/info/meta/a.mkv'),
+      make('https://addon.test/play/1'),
+    ],
+    userData
+  );
+  assert.deepEqual(
+    out.map((s) => [s.torbox?.mode, s.torbox?.target]),
+    [
+      ['stream', '2160p'],
+      ['native', 'native'],
+    ]
+  );
 });

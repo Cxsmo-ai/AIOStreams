@@ -94,7 +94,12 @@ export async function getTorboxNzbHashes(
     throw new Error('TorBox NZB hash scan could not parse the NZB document');
   }
   const rawFiles = parsed.nzb?.file;
-  const files = rawFiles === undefined ? [] : Array.isArray(rawFiles) ? rawFiles : [rawFiles];
+  const files =
+    rawFiles === undefined
+      ? []
+      : Array.isArray(rawFiles)
+        ? rawFiles
+        : [rawFiles];
   const maxFiles = options.maxFiles ?? 5000;
   const maxSegments = options.maxSegments ?? 2_000_000;
   if (files.length > maxFiles) {
@@ -103,21 +108,28 @@ export async function getTorboxNzbHashes(
   let segments = 0;
   for (const file of files) {
     if (!file || typeof file !== 'object') continue;
-    const rawSegments = (file as { segments?: { segment?: unknown } }).segments?.segment;
-    const entries = rawSegments === undefined ? [] : Array.isArray(rawSegments) ? rawSegments : [rawSegments];
+    const rawSegments = (file as { segments?: { segment?: unknown } }).segments
+      ?.segment;
+    const entries =
+      rawSegments === undefined
+        ? []
+        : Array.isArray(rawSegments)
+          ? rawSegments
+          : [rawSegments];
     segments += entries.length;
     if (segments > maxSegments) {
       throw new Error('NZB exceeds TorBox hash segment limit');
     }
     const first = entries[0];
-    const messageId =
-      (typeof first === 'string'
+    const messageId = (
+      typeof first === 'string'
         ? first
         : first && typeof first === 'object'
           ? String((first as { '#text'?: unknown })['#text'] ?? '')
-          : '')
-        .trim()
-        .replace(/^<|>$/g, '');
+          : ''
+    )
+      .trim()
+      .replace(/^<|>$/g, '');
     if (messageId) hashes.add(md5(messageId));
   }
   return [...hashes];

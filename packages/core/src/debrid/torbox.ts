@@ -879,7 +879,7 @@ export class TorboxDebridService
     return items[0];
   }
 
-  private resolveTorboxPlayback(
+  private async resolveTorboxPlayback(
     type: TorboxMediaType,
     itemId: string | number,
     fileId: string | number,
@@ -893,13 +893,25 @@ export class TorboxDebridService
       appendFilename: this.credential.appendFilename,
       ...route,
     };
-    return this.client.resolvePlayback({
+    const result = await this.client.resolvePlayback({
       type,
       itemId,
       fileId,
       token: this.config.token,
       ...preferences,
     });
+    if (result.fallbackReason) {
+      logger.warn(
+        {
+          type,
+          quality: preferences.quality,
+          reason: result.fallbackReason,
+          detail: result.fallbackDetail?.replaceAll(this.config.token, '***'),
+        },
+        'TorBox transcode unavailable, playing the native file'
+      );
+    }
+    return result;
   }
 
   public async generateUsenetLink(

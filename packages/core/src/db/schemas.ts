@@ -1,3 +1,4 @@
+import { TORBOX_PLAYBACK_QUALITIES } from '../debrid/torbox-client.js';
 import { z } from 'zod';
 import * as constants from '../utils/constants.js';
 import { config } from '../config/index.js';
@@ -1588,7 +1589,7 @@ export const ParsedStreamSchema = z.object({
     .object({
       service: z.literal('TB'),
       mode: z.enum(['native', 'stream']),
-      target: z.enum(['native', '1080p', '720p']),
+      target: z.enum(TORBOX_PLAYBACK_QUALITIES),
       cacheState: z.enum(['cached', 'uncached', 'unknown']),
       cacheAndPlay: z.boolean(),
       audio: z.string(),

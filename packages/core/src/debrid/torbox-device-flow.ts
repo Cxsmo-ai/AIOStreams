@@ -2,12 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import { TorboxClient, type TorboxUserSettings } from './torbox-client.js';
 
 export type TorboxDeviceFlowStatus =
-  | 'waiting'
-  | 'authorized'
-  | 'connected'
-  | 'expired'
-  | 'cancelled'
-  | 'failed';
+  'waiting' | 'authorized' | 'connected' | 'expired' | 'cancelled' | 'failed';
 
 interface TorboxDeviceFlowRecord {
   flowId: string;
@@ -92,7 +87,13 @@ export class TorboxDeviceFlowService {
 
   async start(): Promise<TorboxDeviceFlowView> {
     this.cleanup();
-    const started = await this.client.startDeviceAuthorization('AIOStreams');
+    // TorBox now and then fails to create a code and succeeds straight after.
+    const started = await this.client
+      .startDeviceAuthorization('AIOStreams')
+      .catch(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        return this.client.startDeviceAuthorization('AIOStreams');
+      });
     const flowId = randomUUID();
     const flowSecret = randomBytes(32).toString('base64url');
     const flow: TorboxDeviceFlowRecord = {

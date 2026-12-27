@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import { PasswordInput } from '@aiostreams/ui/password-input';
+import type { Option } from '@aiostreams/core';
 import { LANGUAGES } from '../../../../../../core/src/utils/constants';
 import { Alert } from '@aiostreams/ui/alert';
 import { Button } from '@aiostreams/ui/button';
@@ -18,9 +21,20 @@ interface Props {
   open: boolean;
   onOpenChange: (value: boolean) => void;
   values: Record<string, any>;
+  /** The instance's TorBox fields, which may fix or prefill the key. */
+  credentials: Option[];
   onSubmit: (values: Record<string, any>) => void;
   onClose: () => void;
+  children?: ReactNode;
 }
+
+const qualityOptions = [
+  { label: 'Off (play the native file)', value: 'native' },
+  { label: 'Original size', value: 'original' },
+  ...['2160p', '1440p', '1080p', '720p', '480p', '360p', '240p', '144p'].map(
+    (value) => ({ label: value, value })
+  ),
+];
 
 const languageOptions = LANGUAGES.map((language) => ({
   label: language,
@@ -44,26 +58,33 @@ export function TorboxServiceModal({
   open,
   onOpenChange,
   values,
+  credentials,
   onSubmit,
   onClose,
+  children,
 }: Props) {
   const [localValues, setLocalValues] = useState<Record<string, any>>({});
   const [flow, setFlow] = useState<TorboxDeviceFlowView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [typedKey, setTypedKey] = useState('');
 
   useEffect(() => {
     if (!open) return;
+    const fixed = credentials.find((option) => option.id === 'apiKey');
+    const fixedKey = fixed?.forced || fixed?.default;
     setLocalValues({
-      playbackQuality: 'native',
       audioLanguage: 'auto',
       subtitleLanguage: 'off',
+      ...(fixedKey ? { apiKey: fixedKey } : {}),
       ...values,
+      playbackQuality: values.playbackQuality || 'native',
     });
+    setTypedKey('');
     setFlow(null);
     setError(null);
-  }, [open, values]);
+  }, [open, values, credentials]);
 
   useEffect(() => {
     if (!open) return;
@@ -108,7 +129,11 @@ export function TorboxServiceModal({
           setFlow(null);
         }
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'Connection failed');
+        const message =
+          cause instanceof Error ? cause.message : 'Connection failed';
+        setError(message);
+        // The server forgot the code, so asking again cannot succeed.
+        if (/flow not found/i.test(message)) setFlow(null);
       }
     }, 2000);
     return () => window.clearInterval(timer);
@@ -128,6 +153,34 @@ export function TorboxServiceModal({
       setFlow(await startTorboxDeviceFlow());
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Connection failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const useTypedKey = async () => {
+    const apiKey = typedKey.trim();
+    if (!apiKey) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { settings } = await validateTorboxToken(apiKey);
+      setLocalValues((current) => ({
+        ...current,
+        apiKey,
+        credentialSource: 'legacy',
+        torrentCacheAndPlay: String(
+          settings.stremio_wait_for_download_torrent ?? false
+        ),
+        usenetCacheAndPlay: String(
+          settings.stremio_wait_for_download_usenet ?? false
+        ),
+        appendFilename: String(settings.append_filename_to_links ?? false),
+      }));
+      setTypedKey('');
+      setFlow(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'TorBox rejected it');
     } finally {
       setBusy(false);
     }
@@ -161,8 +214,7 @@ export function TorboxServiceModal({
   const setRemoteToggle = async (
     field: 'torrentCacheAndPlay' | 'usenetCacheAndPlay',
     apiField:
-      | 'stremio_wait_for_download_torrent'
-      | 'stremio_wait_for_download_usenet',
+      'stremio_wait_for_download_torrent' | 'stremio_wait_for_download_usenet',
     value: boolean
   ) => {
     if (!localValues.apiKey) return;
@@ -197,17 +249,48 @@ export function TorboxServiceModal({
         {error && <Alert intent="alert">{error}</Alert>}
 
         {!connected && !flow && (
-          <div className="space-y-3 text-center">
-            <p className="text-sm text-[--muted]">Status: Not Connected</p>
-            <Button type="button" onClick={connect} loading={busy}>
-              Connect TorBox
-            </Button>
+          <div className="space-y-4">
+            <div className="space-y-2 text-center">
+              <p className="text-sm text-[--muted]">Status: Not Connected</p>
+              <Button
+                type="button"
+                className="w-full"
+                onClick={connect}
+                loading={busy}
+              >
+                Sign in with QR code
+              </Button>
+            </div>
+            <p className="text-center text-xs text-[--muted]">or</p>
+            <div className="space-y-2">
+              <PasswordInput
+                label="API key"
+                value={typedKey}
+                onValueChange={setTypedKey}
+                help="From torbox.app/settings"
+              />
+              <Button
+                type="button"
+                className="w-full"
+                intent="primary-outline"
+                disabled={!typedKey.trim()}
+                loading={busy}
+                onClick={useTypedKey}
+              >
+                Use API key
+              </Button>
+            </div>
           </div>
         )}
 
         {flow && flow.status === 'waiting' && (
           <div className="space-y-3 text-center">
-            <p className="text-sm text-[--muted]">Enter this code on TorBox:</p>
+            <p className="text-sm text-[--muted]">
+              Scan with your phone, or open TorBox and enter the code:
+            </p>
+            <div className="mx-auto w-fit rounded-md bg-white p-3">
+              <QRCodeSVG value={flow.verificationUrl} size={176} />
+            </div>
             <div className="text-4xl font-mono font-bold tracking-[0.25em]">
               {flow.userCode}
             </div>
@@ -281,15 +364,12 @@ export function TorboxServiceModal({
             <TemplateOption
               option={{
                 id: 'playbackQuality',
-                name: 'TorBox Playback Quality',
-                description: '1080p and 720p use TorBox streaming.',
+                name: 'TorBox transcoding',
+                description:
+                  'Off plays the file as is. Any other choice plays each TorBox source through TorBox’s transcoder (TorBox Pro), never larger than the file.',
                 type: 'select',
                 required: false,
-                options: [
-                  { label: 'Native', value: 'native' },
-                  { label: '1080p', value: '1080p' },
-                  { label: '720p', value: '720p' },
-                ],
+                options: qualityOptions,
               }}
               value={localValues.playbackQuality}
               onChange={(value) =>
@@ -304,7 +384,7 @@ export function TorboxServiceModal({
                 id: 'audioLanguage',
                 name: 'Preferred Audio',
                 description:
-                  'Explicit languages fall back to Native if missing.',
+                  'Used when transcoding. A file without it plays its default track.',
                 type: 'select',
                 required: false,
                 options: [{ label: 'Auto', value: 'auto' }, ...languageOptions],
@@ -322,7 +402,7 @@ export function TorboxServiceModal({
                 id: 'subtitleLanguage',
                 name: 'Preferred Subtitles',
                 description:
-                  'Image-only subtitles fall back to the complete Native file.',
+                  'Used when transcoding. Skipped if the file has none in this language.',
                 type: 'select',
                 required: false,
                 options: [
@@ -339,39 +419,10 @@ export function TorboxServiceModal({
                 }))
               }
             />
-
-            <Alert intent="info">
-              If TorBox streaming cannot provide an explicitly selected audio or
-              text subtitle track, the original Native TorBox file is used.
-            </Alert>
-            <div className="flex gap-2">
-              <Button type="button" intent="primary-outline" onClick={connect}>
-                Reconnect
-              </Button>
-              <Button
-                type="button"
-                intent="primary-outline"
-                onClick={() => {
-                  setLocalValues((current) => ({
-                    playbackQuality: current.playbackQuality || 'native',
-                    audioLanguage: current.audioLanguage || 'auto',
-                    subtitleLanguage: current.subtitleLanguage || 'off',
-                  }));
-                  setFlow(null);
-                }}
-              >
-                Disconnect
-              </Button>
-              <Button
-                type="button"
-                intent="gray-outline"
-                onClick={refreshSettings}
-              >
-                Refresh
-              </Button>
-            </div>
           </>
         )}
+
+        {children}
 
         <div className="flex gap-2">
           <Button

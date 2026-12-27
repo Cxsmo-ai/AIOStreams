@@ -2,7 +2,42 @@ import { normaliseLanguage } from '../utils/languages.js';
 
 export const TORBOX_API_BASE_URL = 'https://api.torbox.app';
 
-export type TorboxPlaybackQuality = 'native' | '1080p' | '720p';
+/** `native` is the file itself; the rest are TorBox HLS transcodes. */
+export const TORBOX_PLAYBACK_QUALITIES = [
+  'native',
+  'original',
+  '2160p',
+  '1440p',
+  '1080p',
+  '720p',
+  '480p',
+  '360p',
+  '240p',
+  '144p',
+] as const;
+export type TorboxPlaybackQuality = (typeof TORBOX_PLAYBACK_QUALITIES)[number];
+
+export function isTorboxPlaybackQuality(
+  value: unknown
+): value is TorboxPlaybackQuality {
+  return (TORBOX_PLAYBACK_QUALITIES as readonly unknown[]).includes(value);
+}
+
+/** `createstream` resolution indexes; `original` sends none. */
+const TORBOX_RESOLUTION_INDEX: Record<
+  Exclude<TorboxPlaybackQuality, 'native'>,
+  number | null
+> = {
+  original: null,
+  '2160p': 7,
+  '1440p': 6,
+  '1080p': 5,
+  '720p': 4,
+  '480p': 3,
+  '360p': 2,
+  '240p': 1,
+  '144p': 0,
+};
 export type TorboxMediaType = 'torrent' | 'usenet' | 'webdownload';
 export type TorboxCredentialSource = 'legacy' | 'device_code';
 
@@ -39,8 +74,8 @@ export function parseTorboxCredential(
         token: parsed.token,
         credentialSource:
           parsed.credentialSource === 'device_code' ? 'device_code' : 'legacy',
-        quality: ['native', '1080p', '720p'].includes(parsed.quality ?? '')
-          ? (parsed.quality as TorboxPlaybackQuality)
+        quality: isTorboxPlaybackQuality(parsed.quality)
+          ? parsed.quality
           : 'native',
         audioLanguage:
           typeof parsed.audioLanguage === 'string' && parsed.audioLanguage
@@ -115,12 +150,7 @@ export interface TorboxStreamData {
 }
 
 export type TorboxNativeFallbackReason =
-  | 'preferred-audio-missing'
-  | 'preferred-subtitle-missing'
-  | 'subtitle-format-unsupported'
-  | 'stream-api-failure'
-  | 'invalid-track-selection'
-  | 'plan-restriction';
+  'stream-api-failure' | 'invalid-track-selection' | 'plan-restriction';
 
 export interface TorboxPlaybackRequest extends TorboxPlaybackPreferences {
   type: TorboxMediaType;
@@ -132,8 +162,9 @@ export interface TorboxPlaybackRequest extends TorboxPlaybackPreferences {
 export interface TorboxPlaybackResult {
   url: string;
   mode: 'native' | 'stream';
-  target: 'native' | '1080p' | '720p';
+  target: TorboxPlaybackQuality;
   fallbackReason?: TorboxNativeFallbackReason;
+  fallbackDetail?: string;
   chosenAudioIndex?: number;
   chosenSubtitleIndex?: number | null;
   streamData?: TorboxStreamData;
@@ -236,21 +267,29 @@ export function chooseTorboxAudioTrack(
 export function chooseTorboxSubtitleTrack(
   tracks: TorboxStreamTrack[],
   preference: string
-): number | null | undefined {
+): number | null {
   if (preference.toLowerCase() === 'off') return null;
-  const textTracks = tracks
-    .map((track, relativeIndex) => ({ track, relativeIndex }))
-    .filter(({ track }) => isTextSubtitleTrack(track));
+  const indexed = tracks.map((track, relativeIndex) => ({
+    track,
+    relativeIndex,
+  }));
   if (preference.toLowerCase() === 'auto') {
-    const defaultTrack = textTracks.find(({ track }) => track.default === true);
-    return defaultTrack?.relativeIndex ?? null;
+    return (
+      indexed.find(
+        ({ track }) => track.default === true && isTextSubtitleTrack(track)
+      )?.relativeIndex ?? null
+    );
   }
 
   const wanted = normaliseLanguage(preference);
-  if (!wanted) return undefined;
-  return textTracks.find(
+  if (!wanted) return null;
+  const matches = indexed.filter(
     ({ track }) => normaliseTorboxTrackLanguage(track) === wanted
-  )?.relativeIndex;
+  );
+  // Text first; TorBox renders an image track into the picture.
+  const match =
+    matches.find(({ track }) => isTextSubtitleTrack(track)) ?? matches[0];
+  return match?.relativeIndex ?? null;
 }
 
 export class TorboxClient {
@@ -333,8 +372,10 @@ export class TorboxClient {
     const data = asRecord(envelope.data);
     const deviceCode = valueAt(data, 'device_code', 'deviceCode');
     const userCode = valueAt(data, 'code', 'user_code', 'userCode');
+    // The complete form already carries the code, so scanning is enough.
     const verificationUrl = valueAt(
       data,
+      'verification_url_complete',
       'verification_url',
       'verificationUrl'
     );
@@ -450,6 +491,29 @@ export class TorboxClient {
     return url.toString();
   }
 
+  /** TorBox can refuse a file it has only just added, so ask again shortly. */
+  private async createStreamWithRetry(
+    token: string,
+    params: Parameters<TorboxClient['createStream']>[1]
+  ): Promise<TorboxStreamData> {
+    for (const delay of [2000, 5000, 10000]) {
+      try {
+        return await this.createStream(token, params);
+      } catch (error) {
+        if (
+          error instanceof TorboxHttpError &&
+          (error.code === 'PLAN_RESTRICTED_FEATURE' ||
+            error.status === 401 ||
+            error.status === 403)
+        ) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+    return this.createStream(token, params);
+  }
+
   async createStream(
     token: string,
     params: {
@@ -499,7 +563,7 @@ export class TorboxClient {
     if (request.quality === 'native') return native();
 
     try {
-      const preflight = await this.createStream(request.token, {
+      const preflight = await this.createStreamWithRetry(request.token, {
         id: request.itemId,
         fileId: request.fileId,
         type: request.type,
@@ -509,29 +573,17 @@ export class TorboxClient {
       });
       const audios = preflight.metadata?.audios ?? [];
       const subtitles = preflight.metadata?.subtitles ?? [];
-      const audioIndex = chooseTorboxAudioTrack(audios, request.audioLanguage);
-      if (audioIndex === undefined) return native('preferred-audio-missing');
+      // A missing language must not turn transcoding off: use the default.
+      const audioIndex =
+        chooseTorboxAudioTrack(audios, request.audioLanguage) ??
+        chooseTorboxAudioTrack(audios, 'auto') ??
+        0;
       const subtitleIndex = chooseTorboxSubtitleTrack(
         subtitles,
         request.subtitleLanguage
       );
-      if (subtitleIndex === undefined) {
-        const wanted = normaliseLanguage(request.subtitleLanguage);
-        const imageOnlyMatch = wanted
-          ? subtitles.some(
-              (track) =>
-                normaliseTorboxTrackLanguage(track) === wanted &&
-                !isTextSubtitleTrack(track)
-            )
-          : false;
-        return native(
-          imageOnlyMatch
-            ? 'subtitle-format-unsupported'
-            : 'preferred-subtitle-missing'
-        );
-      }
-      const resolutionIndex = request.quality === '1080p' ? 5 : 4;
-      const finalStream = await this.createStream(request.token, {
+      const resolutionIndex = TORBOX_RESOLUTION_INDEX[request.quality];
+      const finalStream = await this.createStreamWithRetry(request.token, {
         id: request.itemId,
         fileId: request.fileId,
         type: request.type,
@@ -555,7 +607,15 @@ export class TorboxClient {
       ) {
         return native('plan-restriction');
       }
-      return native('stream-api-failure');
+      return {
+        ...native('stream-api-failure'),
+        fallbackDetail:
+          error instanceof TorboxHttpError
+            ? `${error.status} ${error.code ?? ''} ${error.detail ?? error.message}`
+            : error instanceof Error
+              ? error.name
+              : undefined,
+      };
     }
   }
 
