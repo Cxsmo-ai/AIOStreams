@@ -690,7 +690,6 @@ export function buildResources(ctx: SetupContext): void {
 
   const newCatalogsDisabled = new Set(ctx.userData.newCatalogsDisabled);
   const upstreamOrder = new Set(ctx.userData.upstreamCatalogOrder);
-  const modifications = ctx.userData.catalogModifications ?? [];
   if (
     ctx.userData.catalogModifications ||
     newCatalogsDisabled.size ||

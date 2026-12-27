@@ -430,7 +430,6 @@ export class Wrapper {
         headers: this.addon.headers,
         options: this.addon.preset.options,
       }),
-      undefined,
       onProgress && this.addon.identifier === 'deepbrid-usenet'
         ? async (rawStreams) => {
             const parser = new (this.preset.getParser())(this.addon);
