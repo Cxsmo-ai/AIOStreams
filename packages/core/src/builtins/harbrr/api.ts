@@ -139,7 +139,7 @@ export function normalizeHarbrrDownloadUrl(
 }
 
 const logger = createLogger('harbrr');
-export const HARBRR_INTERACTIVE_TIMEOUT_MS = 8_000;
+export const HARBRR_INTERACTIVE_TIMEOUT_MS = 15_000;
 
 export class HarbrrApi {
   private readonly baseUrl: string;
