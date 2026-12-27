@@ -11,6 +11,8 @@ ARG ENGINE_PATCH_FINAL_TREE=9f3bed14229da7a44d36b4f83b62f50dc9554dd5
 ARG ENGINE_PATCH_1_SHA256=e4b57566620ff691a9ecbd2a641ea9c28f6abb99806d5a83dcd407f34f16378c
 ARG ENGINE_PATCH_2_SHA256=66ca86166310f9be05adf1aa518304ba766b57147db83c4166034cb6b6cf9792
 ARG ENGINE_PATCH_3_SHA256=5e392a9e22d25d7b63a5c90e95fb46c36fed29308422bbb4b81556a438dae217
+ARG ENGINE_BUILDER_IMAGE=docker.io/library/rust:1.99-slim-trixie
+ARG ENGINE_BUILD_PROFILE=standard
 
 FROM docker.io/library/node:24.18.1-slim AS base
 
@@ -19,6 +21,13 @@ ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable
 
 FROM base AS builder
+ARG ENGINE_FROM
+ARG ENGINE_BUILD_PROFILE
+RUN case "$ENGINE_BUILD_PROFILE:$ENGINE_FROM" in \
+    standard:*) ;; \
+    antigravity-n1:patched) ;; \
+    *) echo "antigravity-n1 requires ENGINE_FROM=patched; invalid profile/source selection" && exit 1 ;; \
+  esac
 
 WORKDIR /build
 
@@ -170,9 +179,11 @@ RUN case "$TARGETARCH" in \
 
 # Reconstruct the user's optimized engine tree from an exact upstream base. This
 # keeps normal AIOStreams builds reproducible without publishing the engine branch.
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.99-slim-trixie AS engine-patched
+FROM --platform=$BUILDPLATFORM ${ENGINE_BUILDER_IMAGE} AS engine-patched
 ARG TARGETARCH
 ARG ENGINE_VERSION
+ARG ENGINE_BUILDER_IMAGE
+ARG ENGINE_BUILD_PROFILE
 ARG ENGINE_PATCH_BASE_COMMIT
 ARG ENGINE_PATCH_BASE_TREE
 ARG ENGINE_PATCH_OPTIMIZATION_COMMIT
@@ -189,10 +200,18 @@ ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
   CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
   CXX_x86_64_unknown_linux_gnu=x86_64-linux-gnu-g++ \
-  CARGO_BUILD_JOBS=2 \
-  CARGO_PROFILE_RELEASE_DEBUG=0 \
-  CARGO_PROFILE_RELEASE_STRIP=true
+  CARGO_BUILD_JOBS=2
 WORKDIR /src
+RUN case "$ENGINE_BUILD_PROFILE:$TARGETARCH" in \
+    standard:*) ;; \
+    antigravity-n1:arm64) \
+      test "$ENGINE_BUILDER_IMAGE" = \
+        "docker.io/library/rust:1.98.1-slim-trixie@sha256:441452f8033b93f69dce3a3ff5c821c411f0a580723e6343932fc34a1b03ba5d" \
+        && test "$(uname -m)" = aarch64 \
+        && test "$(rustc --version)" = "rustc 1.98.1 (48a229cea 2026-09-01)" \
+        && cargo --version | grep -q '^cargo 1.98.1 ' ;; \
+    *) echo "unsupported engine profile/target: $ENGINE_BUILD_PROFILE/$TARGETARCH" && exit 1 ;; \
+  esac
 RUN case "$TARGETARCH" in \
     amd64) target=x86_64-unknown-linux-gnu; packages="gcc-x86-64-linux-gnu g++-x86-64-linux-gnu libc6-dev-amd64-cross" ;; \
     arm64) target=aarch64-unknown-linux-gnu; packages="gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross" ;; \
@@ -215,6 +234,24 @@ RUN case "$TARGETARCH" in \
     amd64) target=x86_64-unknown-linux-gnu ;; \
     arm64) target=aarch64-unknown-linux-gnu ;; \
     *) echo "unsupported architecture $TARGETARCH" && exit 1 ;; \
+  esac \
+  && case "$ENGINE_BUILD_PROFILE:$TARGETARCH" in \
+    standard:*) build_profile=standard; target_cpu=generic; rustflags=""; \
+      profile_lto=true; profile_codegen_units=1; \
+      export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true ;; \
+    antigravity-n1:arm64) \
+      build_profile=antigravity-n1 \
+        && target_cpu=neoverse-n1 \
+        && test "$target" = aarch64-unknown-linux-gnu \
+        && test ! -e /src/engine/.cargo/config.toml \
+        && rustflags="-C target-cpu=neoverse-n1" \
+        && profile_lto=true \
+        && profile_codegen_units=1 \
+        && export RUSTFLAGS="$rustflags" \
+        && unset CARGO_ENCODED_RUSTFLAGS \
+        && export CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+          CARGO_PROFILE_RELEASE_DEBUG=1 CARGO_PROFILE_RELEASE_STRIP=false ;; \
+    *) echo "unsupported engine profile/target: $ENGINE_BUILD_PROFILE/$TARGETARCH" && exit 1 ;; \
   esac \
   && echo "$ENGINE_PATCH_1_SHA256  /tmp/0001-engine.patch" | sha256sum -c - \
   && echo "$ENGINE_PATCH_2_SHA256  /tmp/0002-benchmark.patch" | sha256sum -c - \
@@ -240,12 +277,15 @@ RUN case "$TARGETARCH" in \
   && install -m 0755 "target/$target/release/aiostreams-engine" \
     /out/bin/aiostreams-engine \
   && binary_sha="$(sha256sum /out/bin/aiostreams-engine | cut -d' ' -f1)" \
-  && printf '{"engine_version":"1.2.8","source":"AIOStreams optimized engine patches","base_commit":"%s","base_tree":"%s","optimization_commit":"%s","optimization_tree":"%s","hardening_commit":"%s","final_tree":"%s","patch_sha256":["%s","%s","%s"],"cargo_lock_sha256":"1c7e1fa20af5bc77b9a0a4c07b571f2740567323947b84c1c6819306e2962caa","target":"%s","rustc":"%s","binary_sha256":"%s"}\n' \
+  && printf '{"engine_version":"1.2.8","source":"AIOStreams optimized engine patches","base_commit":"%s","base_tree":"%s","optimization_commit":"%s","optimization_tree":"%s","hardening_commit":"%s","final_tree":"%s","patch_sha256":["%s","%s","%s"],"cargo_lock_sha256":"1c7e1fa20af5bc77b9a0a4c07b571f2740567323947b84c1c6819306e2962caa","target":"%s","target_cpu":"%s","build_profile":"%s","rustflags":"%s","builder_image":"%s","release_lto":"%s","release_codegen_units":"%s","release_debug":"%s","release_strip":"%s","rustc":"%s","cargo":"%s","binary_sha256":"%s"}\n' \
     "$ENGINE_PATCH_BASE_COMMIT" "$ENGINE_PATCH_BASE_TREE" \
     "$ENGINE_PATCH_OPTIMIZATION_COMMIT" "$ENGINE_PATCH_OPTIMIZATION_TREE" \
     "$ENGINE_PATCH_FINAL_COMMIT" "$ENGINE_PATCH_FINAL_TREE" \
     "$ENGINE_PATCH_1_SHA256" "$ENGINE_PATCH_2_SHA256" "$ENGINE_PATCH_3_SHA256" \
-    "$target" "$(rustc --version)" "$binary_sha" > /out/share/engine-build-info.json
+    "$target" "$target_cpu" "$build_profile" "$rustflags" "$ENGINE_BUILDER_IMAGE" \
+    "$profile_lto" "$profile_codegen_units" \
+    "${CARGO_PROFILE_RELEASE_DEBUG:-0}" "${CARGO_PROFILE_RELEASE_STRIP:-false}" \
+    "$(rustc --version)" "$(cargo --version)" "$binary_sha" > /out/share/engine-build-info.json
 
 FROM engine-${ENGINE_FROM} AS engine
 

@@ -270,7 +270,19 @@ Download it again when an update changes `ENGINE_VERSION`.
 
 #### Using the fork's optimized engine
 
-This fork's Dockerfile defaults to `ENGINE_FROM=patched`, which builds the pinned AIOStreams engine v1.2.8 source with the fork's reproducible optimization patch set. The build verifies the upstream base commit, each resulting source tree, patch SHA-256 values, and the locked Cargo dependency file before compiling. The image includes `/usr/local/share/aiostreams-engine/build-info.json` with source and binary provenance; the engine still reports version `1.2.8` to preserve compatibility.
+This fork's Dockerfile defaults to `ENGINE_FROM=patched`, which builds the pinned AIOStreams engine v1.2.8 source with the fork's reproducible optimization patch set. The build verifies the upstream base commit, each resulting source tree, patch SHA-256 values, and the locked Cargo dependency file before compiling. The image includes `/usr/local/share/aiostreams-engine/build-info.json` with source and binary provenance; the engine still reports version `1.2.8` to preserve compatibility. The default `ENGINE_BUILD_PROFILE=standard` keeps portable compiler settings.
+
+For an Oracle Ampere A1 / Neoverse-N1 host, the `antigravity-n1` profile reproduces the known Antigravity engine build inputs: Rust/Cargo 1.98.1, `-C target-cpu=neoverse-n1`, LTO, one codegen unit, and the debug/strip settings recorded by that build. It is deliberately restricted to native ARM64 builds and requires the pinned ARM64 Rust builder image. For example:
+
+```sh
+podman build --arch arm64 --os linux \
+  --build-arg ENGINE_FROM=patched \
+  --build-arg ENGINE_BUILDER_IMAGE=docker.io/library/rust:1.98.1-slim-trixie@sha256:441452f8033b93f69dce3a3ff5c821c411f0a580723e6343932fc34a1b03ba5d \
+  --build-arg ENGINE_BUILD_PROFILE=antigravity-n1 \
+  -t localhost/aiostreams:antigravity-n1 .
+```
+
+This matches the recorded build configuration, not necessarily the exact historical executable: linker/native package versions and the exact compile environment can still differ. Compare resulting binary SHA-256 values for artifact identity, and use the same controlled workload for throughput claims. The Antigravity measurements are not directly comparable to provider-throttled runs or the synthetic fault-injection benchmark.
 
 To build with the official prebuilt engine instead, pass `--build-arg ENGINE_FROM=release`. To build the unmodified upstream engine from source, pass `--build-arg ENGINE_FROM=source`. Both alternatives remain available for comparison and rollback.
 
