@@ -101,7 +101,10 @@ export type StreamsResponse = AIOStreamsResponse<{
 }>;
 
 export type StreamProgressCallback = (
-  response: StreamsResponse & { sources?: ProgressiveSource[] }
+  response: StreamsResponse & {
+    sources?: ProgressiveSource[];
+    sourcesOnly?: boolean;
+  }
 ) => Promise<void> | void;
 
 /**
@@ -959,6 +962,16 @@ export async function getStreams(
     context,
     onProgress
       ? async (progress) => {
+          if (progress.sourcesOnly) {
+            await onProgress({
+              success: true,
+              data: { streams: [], statistics: [] },
+              errors: [],
+              sources: progress.sources,
+              sourcesOnly: true,
+            });
+            return;
+          }
           let partial: Awaited<ReturnType<typeof processStreams>>;
           try {
             // Reuse the canonical AIOStreams processor for every snapshot, so

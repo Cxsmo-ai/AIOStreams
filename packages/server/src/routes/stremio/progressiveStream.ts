@@ -121,6 +121,7 @@ async function resolveProgressive(
     async (partial) => {
       if (stopped()) return;
       if (partial.sources) handlers.onSources?.(partial.sources);
+      if (partial.sourcesOnly) return;
       // Partial provider failures must not become clickable error cards; the
       // final response carries the authoritative errors.
       await transform({ ...partial, errors: [] }, false);

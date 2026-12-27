@@ -24,7 +24,7 @@ Every event has `event` and an increasing `seq`.
 
 - `hello`: `version: 2`, `heartbeatMs`, `joined` (true if the scrape was already
   running or just finished). A server without v2 replies `version: 1`.
-- `source`: `id`, `name`, `state` (`running`, `done`, `empty`, `error`),
+- `source`: `id`, `name`, `state` (`running`, `done`, `empty`, `error`, `cut_off`),
   `count` (raw results, before filtering), `ms`, `error` (a kind, not a message).
 - `patch`: `upsert: [{k, stream}]`, `remove: [k]`, and `order: [k]` when the
   order changed. `stream` is a normal Stremio stream object.
@@ -49,7 +49,7 @@ unknown events and fields.
 
 Request the same URL again and start from an empty map. The first patch carries
 everything found so far. The scrape keeps running for 20 s after the last
-reader leaves, and identical requests (same configuration, title and client
+reader leaves (a `partial` result stays for 20 s too), and identical requests (same configuration, title and client
 address) share one scrape.
 
 ## Recommended client behaviour

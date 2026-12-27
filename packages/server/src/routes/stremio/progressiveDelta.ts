@@ -12,7 +12,7 @@ export interface DeltaEntry {
 export interface DeltaSource {
   id: string;
   name: string;
-  state: 'running' | 'done' | 'empty' | 'error';
+  state: 'running' | 'done' | 'empty' | 'error' | 'cut_off';
   count: number;
   ms?: number;
   error?: string;
@@ -94,7 +94,7 @@ export class ProgressiveJob {
 export class DeltaReader {
   private readonly streams = new Map<string, string>();
   private readonly sources = new Map<string, string>();
-  private order = '';
+  private order = '[]';
   private seq = 0;
   private terminated = false;
 
@@ -197,8 +197,8 @@ export class ProgressiveJobRegistry {
     fresh = false
   ): { job: ProgressiveJob; joined: boolean; release: () => void } {
     let held = this.jobs.get(key);
-    // A finished job that was not fully successful is never reused.
-    if (held?.job.outcome && (fresh || held.job.outcome.state !== 'ok')) {
+    // A failed job is never reused, so a retry scrapes again.
+    if (held?.job.outcome && (fresh || held.job.outcome.state === 'failed')) {
       this.drop(key, held);
       held = undefined;
     }
@@ -246,7 +246,9 @@ export class ProgressiveJobRegistry {
       ? this.options.graceMs
       : outcome.state === 'ok'
         ? this.options.resultTtlMs
-        : 0;
+        : outcome.state === 'partial'
+          ? this.options.graceMs // long enough for a reconnect
+          : 0;
     held.timer = setTimeout(() => this.drop(key, held), delay);
     held.timer.unref?.();
   }

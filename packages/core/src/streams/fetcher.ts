@@ -62,7 +62,8 @@ import { createLatestOnlyRunner } from './latestOnly.js';
 export interface ProgressiveSource {
   id: string;
   name: string;
-  state: 'running' | 'done' | 'empty' | 'error';
+  /** `cut_off`: dynamic fetching stopped waiting for it. */
+  state: 'running' | 'done' | 'empty' | 'error' | 'cut_off';
   count: number;
   ms?: number;
   error?: string;
@@ -141,6 +142,8 @@ class StreamFetcher {
       streams: ParsedStream[];
       errors: { title?: string; description?: string }[];
       sources?: ProgressiveSource[];
+      /** Only the source states changed; `streams` is not a snapshot. */
+      sourcesOnly?: boolean;
     }) => Promise<void> | void,
     signal?: AbortSignal
   ): Promise<{
@@ -892,6 +895,15 @@ class StreamFetcher {
     );
     // Stop progress before the final pipeline runs; late addons are ignored.
     await progressRunner?.close();
+    // Closing drops the queued snapshot, so report where every source ended.
+    await onProgress?.({
+      streams: [],
+      errors: [],
+      sourcesOnly: true,
+      sources: [...progressiveSources.values()].map((source) =>
+        source.state === 'running' ? { ...source, state: 'cut_off' } : source
+      ),
+    });
 
     // Sort statistic streams by time ascending
     const statStreamsWithTime = allStatisticStreams.map((stat) => {

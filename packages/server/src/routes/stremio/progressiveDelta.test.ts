@@ -112,7 +112,7 @@ test('identical requests share a scrape, and it is aborted only after the grace 
   assert.equal(registry.size, 0);
 });
 
-test('only a fully successful result is replayed, unless fresh is asked', async () => {
+test('a finished result is replayed, but never a failed one or when fresh is asked', async () => {
   const registry = new ProgressiveJobRegistry({
     graceMs: 0,
     resultTtlMs: 1000,

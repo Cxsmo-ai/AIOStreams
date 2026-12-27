@@ -10,6 +10,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
+import { pipeline } from 'node:stream';
 import { createGunzip } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 
@@ -25,8 +26,8 @@ export function createView() {
       } else if (event.event === 'snapshot' || event.streams) {
         // v1 carries no keys; identify rows the way a naive client would.
         streams.clear();
-        order = event.streams.map(
-          (s) => s.url ?? s.infoHash ?? s.name + s.description
+        order = event.streams.map((s) =>
+          [s.url, s.infoHash, s.fileIdx, s.name, s.description].join('\u0000')
         );
         event.streams.forEach((s, i) => streams.set(order[i], s));
       }
@@ -50,7 +51,10 @@ export async function readProgressive(url, onEvent, { signal } = {}) {
   let wireBytes = 0;
   res.on('data', (chunk) => (wireBytes += chunk.length));
   const body =
-    res.headers['content-encoding'] === 'gzip' ? res.pipe(createGunzip()) : res;
+    res.headers['content-encoding'] === 'gzip'
+      ? // pipeline, unlike pipe, fails the reader when the connection drops.
+        pipeline(res, createGunzip(), () => {})
+      : res;
   let buffer = '';
   let rawBytes = 0;
   body.setEncoding('utf8');
