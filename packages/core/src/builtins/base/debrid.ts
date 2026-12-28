@@ -11,7 +11,7 @@ import {
   AnimeDatabase,
   BuiltinServiceId,
   constants,
-  encryptString,
+  encryptStableString,
   enrichParsedIdWithAnimeEntry,
   formatZodError,
   fromUrlSafeBase64,
@@ -357,7 +357,7 @@ export abstract class BaseDebridAddon<T extends BaseDebridConfig> {
         if (service.id === 'nntp' && servers) {
           acc[service.id] = servers;
         } else {
-          acc[service.id] = encryptString(JSON.stringify(auth)).data ?? '';
+          acc[service.id] = encryptStableString(JSON.stringify(auth));
         }
         return acc;
       },

@@ -84,7 +84,8 @@ async function resolveProgressive(
   { type, id }: StreamParams,
   provideStreamData: boolean,
   signal: AbortSignal,
-  handlers: ResolveHandlers
+  handlers: ResolveHandlers,
+  earlySubtitles = false
 ): Promise<void> {
   const stopped = () => signal.aborted || handlers.isStopped();
   const transformer = new StremioTransformer(userData);
@@ -93,6 +94,13 @@ async function resolveProgressive(
   const disableAutoplay = await aiostreams.shouldStopAutoPlay(type, id);
   if (stopped()) return;
 
+  // Added to the first rows that can have them: adding them only at the end
+  // changed, and so re-sent, every row.
+  let subtitleLookup: Promise<void> | undefined;
+  let subtitles:
+    | Awaited<ReturnType<typeof StremioTransformer.loadUniversalSubtitles>>
+    | undefined;
+
   const transform = async (
     response: Parameters<StremioTransformer['transformStreams']>[0],
     complete: boolean
@@ -100,13 +108,24 @@ async function resolveProgressive(
     const context = aiostreams.getStreamContext();
     if (!context) return false;
     const sourceOf = new Map<object, ParsedStream>();
+    const formatterContext = context.toFormatterContext(response.data.streams);
+    if (earlySubtitles && formatterContext.title) {
+      subtitleLookup ??= StremioTransformer.loadUniversalSubtitles(
+        formatterContext
+      ).then((found) => {
+        subtitles = found;
+      });
+      // Never hold back a partial view for them.
+      if (complete) await subtitleLookup;
+    }
     const transformed = await transformer.transformStreams(
       response,
-      context.toFormatterContext(response.data.streams),
+      formatterContext,
       {
         provideStreamData,
         disableAutoplay,
         includeUniversalSubtitles: complete,
+        universalSubtitles: subtitles,
         onStream: (output, source) => sourceOf.set(output, source),
       }
     );
@@ -195,7 +214,8 @@ async function serveDelta(
               if (complete) job.complete(entries);
               else job.setEntries(entries);
             },
-          }
+          },
+          true
         );
       } catch (error) {
         if (!signal.aborted) {

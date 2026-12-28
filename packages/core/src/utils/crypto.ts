@@ -200,3 +200,22 @@ export async function deriveKey(
 export function generateUUID(): string {
   return randomUUID();
 }
+
+const stableCiphertexts = new Map<string, string>();
+
+/**
+ * {@link encryptString} that returns the same result for the same input while
+ * the process lives. Encryption is randomised, which would otherwise change
+ * every playback URL from one scrape or progressive snapshot to the next.
+ */
+export function encryptStableString(data: string): string {
+  let encrypted = stableCiphertexts.get(data);
+  if (encrypted === undefined) {
+    const result = encryptString(data);
+    if (!result.data) return '';
+    encrypted = result.data;
+    if (stableCiphertexts.size >= 1000) stableCiphertexts.clear();
+    stableCiphertexts.set(data, encrypted);
+  }
+  return encrypted;
+}

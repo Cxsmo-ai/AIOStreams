@@ -9,7 +9,7 @@ import {
   BuiltinServiceId,
   ServiceCapability,
   constants,
-  encryptString,
+  encryptStableString,
   getSimpleTextHash,
   usesCapability,
 } from '../../utils/index.js';
@@ -466,7 +466,7 @@ export class LibraryAddon extends BaseDebridAddon<LibraryAddonConfig> {
           credential: service.credential,
         };
 
-        acc[service.id] = encryptString(JSON.stringify(auth)).data ?? '';
+        acc[service.id] = encryptStableString(JSON.stringify(auth));
 
         return acc;
       },

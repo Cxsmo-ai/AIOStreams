@@ -186,6 +186,33 @@ export class StremioTransformer {
     };
   }
 
+  static async loadUniversalSubtitles(
+    formatterContext: FormatterContext
+  ): Promise<Subtitle[]> {
+    try {
+      const { title, type, season, episode, year } = formatterContext;
+      if (!title) return [];
+      let query = title;
+      if (type === 'series' && season !== undefined && episode !== undefined) {
+        query = `${title} S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`;
+      } else if (year) {
+        query = `${title} ${year}`;
+      }
+      const items = await searchDeepbridOpenSubtitles(query, 'en', {
+        timeout: 4000,
+      });
+      return items.length
+        ? formatDeepbridSubtitles(items, appConfig.bootstrap.baseUrl || '', 8)
+        : [];
+    } catch (err: any) {
+      logger.debug(
+        { err: err?.message },
+        'Universal Deepbrid OpenSubtitles resolution skipped or failed'
+      );
+      return [];
+    }
+  }
+
   async transformStreams(
     response: AIOStreamsResponse<{
       streams: ParsedStream[];
@@ -196,6 +223,7 @@ export class StremioTransformer {
       provideStreamData?: boolean;
       disableAutoplay?: boolean;
       includeUniversalSubtitles?: boolean;
+      universalSubtitles?: Subtitle[];
       onStream?: (output: AIOStream, source: ParsedStream) => void;
     }
   ): Promise<AIOStreamResponse> {
@@ -210,28 +238,13 @@ export class StremioTransformer {
 
     const start = Date.now();
 
-    // Universal Subtitle Resolution: Fetch Deepbrid OpenSubtitles for this media title.
-    // Progressive Nuvio snapshots deliberately skip this repeated request; the
-    // terminal snapshot performs the normal subtitle expansion once.
-    let globalSubtitles: Subtitle[] = [];
-    if (options?.includeUniversalSubtitles !== false) try {
-      const mediaTitle = formatterContext.title;
-      if (mediaTitle) {
-        let subQuery = mediaTitle;
-        if (formatterContext.type === 'series' && formatterContext.season !== undefined && formatterContext.episode !== undefined) {
-          subQuery = `${mediaTitle} S${formatterContext.season.toString().padStart(2, '0')}E${formatterContext.episode.toString().padStart(2, '0')}`;
-        } else if (formatterContext.year) {
-          subQuery = `${mediaTitle} ${formatterContext.year}`;
-        }
-        const deepbridItems = await searchDeepbridOpenSubtitles(subQuery, 'en', { timeout: 4000 });
-        if (deepbridItems.length > 0) {
-          const baseUrl = appConfig.bootstrap.baseUrl || '';
-          globalSubtitles = formatDeepbridSubtitles(deepbridItems, baseUrl, 8);
-        }
-      }
-    } catch (err: any) {
-      logger.debug({ err: err?.message }, 'Universal Deepbrid OpenSubtitles resolution skipped or failed');
-    }
+    // Universal subtitles go on every stream. A caller sending several views of
+    // one title passes them in, so they are looked up once.
+    const globalSubtitles =
+      options?.universalSubtitles ??
+      (options?.includeUniversalSubtitles === false
+        ? []
+        : await StremioTransformer.loadUniversalSubtitles(formatterContext));
 
     for (const [index, stream] of streams.entries()) {
       if (turnSpent()) await nextTurn();

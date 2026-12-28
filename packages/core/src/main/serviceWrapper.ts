@@ -6,7 +6,7 @@ import {
   createLogger,
   appConfig,
   getSimpleTextHash,
-  encryptString,
+  encryptStableString,
   BuiltinServiceId,
   toUrlSafeBase64,
   usesCapability,
@@ -312,9 +312,9 @@ export async function resolveGlobalDeepbridNzbs(
     appConfig.builtins.debrid.playbackLinkValidity,
     true
   );
-  const auth = encryptString(
+  const auth = encryptStableString(
     JSON.stringify({ id: deepbrid.id, credential: deepbrid.credential })
-  ).data;
+  );
   if (!auth) return { streams, errors, hasNewStreams: false };
 
   const resolvedStreams: ParsedStream[] = [];
@@ -693,7 +693,7 @@ function buildEncryptedStoreAuths(
   return debridServices.reduce(
     (acc, service) => {
       const auth = { id: service.id, credential: service.credential };
-      acc[service.id] = encryptString(JSON.stringify(auth)).data ?? '';
+      acc[service.id] = encryptStableString(JSON.stringify(auth));
       return acc;
     },
     {} as Record<BuiltinServiceId, string | string[]>

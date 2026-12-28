@@ -977,6 +977,7 @@ export async function getStreams(
             return;
           }
           let partial: Awaited<ReturnType<typeof processStreams>>;
+          const snapshotStart = Date.now();
           try {
             // Reuse the canonical AIOStreams processor for every snapshot, so
             // Nuvio sees the same filtering, deduplication, sorting, SEL,
@@ -1002,6 +1003,16 @@ export async function getStreams(
             );
             return;
           }
+          logger.debug(
+            {
+              type,
+              id,
+              ms: Date.now() - snapshotStart,
+              raw: progress.streams.length,
+              shown: partial.streams.length,
+            },
+            'progressive snapshot processed'
+          );
           // Keep delivery failures visible to the fetcher so the request-level
           // abort can stop further provider work.
           await onProgress({
